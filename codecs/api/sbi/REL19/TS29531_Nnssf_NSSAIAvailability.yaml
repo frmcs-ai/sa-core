@@ -1,0 +1,137 @@
+# Nnssf_NSSAIAvailability — S-NSSAI availability per Tracking Area.
+#
+# LOCAL spec: specs/3gpp/ts_129531v190600p.pdf §5.3 (operations) +
+# §6.2 (data model).
+#
+# Scope: the AMF-facing Update (PUT), Patch (PATCH) and Delete of the
+# S-NSSAIs an AMF supports per TAI (TS 29.531 §5.3.2.2 / §5.3.3.2 /
+# §5.3.2.3). The NSSF stores the per-NF availability so NSSelection
+# can consult it. The event-exposure subscription service (§5.3.4) is
+# a later slice.
+#
+# Every operation and schema field carries a "TS 29.531 §x.y" cite so
+# tools/speccheck can confirm the local PDF contains that clause.
+
+openapi: 3.0.3
+info:
+  title: Nnssf_NSSAIAvailability
+  version: "1.0.0-rel19"
+  description: |
+    NSSF — S-NSSAI availability update (TS 29.531 §5.3). Hand-curated
+    from the local 3GPP PDF; narrowed to the AMF Update/Patch/Delete.
+  x-spec-source: specs/3gpp/ts_129531v190600p.pdf
+  x-spec-section: "TS 29.531 §5.3"
+
+servers:
+  - url: '{apiRoot}/nnssf-nssaiavailability/v1'
+    variables:
+      apiRoot:
+        default: https://example.com
+        description: TS 29.500 §5.2.4 — apiRoot.
+
+paths:
+
+  /nssai-availability/{nfId}:
+    put:
+      operationId: NSSAIAvailabilityPut
+      summary: Update the S-NSSAIs an NF supports per TAI
+      description: |
+        TS 29.531 §5.3.2.2 (Nnssf_NSSAIAvailability_Update). The AMF
+        stores the S-NSSAIs it supports on each TAI; the NSSF returns
+        the authorised availability.
+      parameters:
+        - name: nfId
+          in: path
+          required: true
+          schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/NfInstanceId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NssaiAvailabilityInfo' }
+      responses:
+        '200':
+          description: TS 29.531 §5.3.2.2 — authorised availability returned.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthorizedNssaiAvailabilityInfo' }
+        '204':
+          description: TS 29.531 §5.3.2.2 — stored, no content.
+        '400':
+          description: Bad request (TS 29.531 §6.2.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '500':
+          description: Internal error (TS 29.531 §6.2.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+    delete:
+      operationId: NSSAIAvailabilityDelete
+      summary: Delete the stored S-NSSAI availability for an NF
+      description: TS 29.531 §5.3.2.3 (Nnssf_NSSAIAvailability_Delete).
+      parameters:
+        - name: nfId
+          in: path
+          required: true
+          schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/NfInstanceId' }
+      responses:
+        '204':
+          description: TS 29.531 §5.3.2.3 — deleted.
+        '404':
+          description: Unknown nfId (TS 29.531 §6.2.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+components:
+  schemas:
+
+    NssaiAvailabilityInfo:
+      # TS 29.531 §6.2.6.2.2 — the per-TAI supported-S-NSSAI list.
+      type: object
+      required: [supportedNssaiAvailabilityData]
+      properties:
+        supportedNssaiAvailabilityData:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/SupportedNssaiAvailabilityData' }
+        supportedFeatures: { $ref: 'TS29571_CommonData.yaml#/components/schemas/SupportedFeatures' }
+        amfSetId: { type: string }
+
+    SupportedNssaiAvailabilityData:
+      # TS 29.531 §6.2.6.2.3 — the S-NSSAIs supported on one TAI.
+      type: object
+      required: [tai, supportedSnssaiList]
+      properties:
+        tai: { $ref: 'TS29531_Nnssf_NSSelection.yaml#/components/schemas/Tai' }
+        supportedSnssaiList:
+          type: array
+          minItems: 1
+          items: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Snssai' }
+
+    AuthorizedNssaiAvailabilityInfo:
+      # TS 29.531 §6.2.6.2.6 — the availability the NSSF authorised.
+      type: object
+      required: [authorizedNssaiAvailabilityData]
+      properties:
+        authorizedNssaiAvailabilityData:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/AuthorizedNssaiAvailabilityData' }
+        supportedFeatures: { $ref: 'TS29571_CommonData.yaml#/components/schemas/SupportedFeatures' }
+
+    AuthorizedNssaiAvailabilityData:
+      # TS 29.531 §6.2.6.2.7 — authorised S-NSSAIs on one TAI.
+      type: object
+      required: [tai, supportedSnssaiList]
+      properties:
+        tai: { $ref: 'TS29531_Nnssf_NSSelection.yaml#/components/schemas/Tai' }
+        supportedSnssaiList:
+          type: array
+          minItems: 1
+          items: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Snssai' }
+        restrictedSnssaiList:
+          type: array
+          items: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Snssai' }

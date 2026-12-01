@@ -1,0 +1,5 @@
+# Dev overlay — small footprint (1 replica each). NGAP is SCTP as in the
+# base chart; for a TCP-NGAP dev cluster use the kustomize dev overlay
+# (deploy/k8s/overlays/dev) instead.
+global:
+  replicaOverride: 1

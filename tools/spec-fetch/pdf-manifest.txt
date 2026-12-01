@@ -1,0 +1,44 @@
+# 3GPP TS PDF manifest — fetched from ETSI by fetch-pdfs.sh.
+# One TS per line in "XX.YYY" form. Comments and blanks skipped.
+# Latest Rel-19 version is selected automatically (override with REL=NN env).
+#
+# After fetching, refresh the version-pinning table:
+#   docs/rel19-pinning.md
+
+# Six TSes flagged MISSING by docs/rel19-pinning.md (Phase 0.2 closure)
+29.500
+29.501
+29.504
+29.520
+29.598
+32.291
+29.594
+24.539
+
+# Edge/analytics/TSN NF service specs (GMLC/LMF/NWDAF/SMSF/TSCTSF/TSN-AF)
+29.515
+29.572
+29.540
+29.565
+29.536   # Nnsacf_NSAC (Network Slice Admission Control) — nf/nsacf source spec
+
+# AI-native data fabric (ADRF / DCCF / MFAF) + AI/ML framework arch
+29.574
+29.575
+29.576
+23.288
+29.525
+
+# Telemetry / energy analytics (OTel→NWDAF + energy-saving)
+28.554
+28.310
+38.415
+
+# Local citations must be resolvable; fetched from the highest available
+# official ETSI Release-19 publication and pinned by filename/hash in Git.
+23.247
+23.540
+24.526
+28.552
+29.552
+38.414

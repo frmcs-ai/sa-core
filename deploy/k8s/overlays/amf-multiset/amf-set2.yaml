@@ -1,0 +1,167 @@
+# AMF SET 2 — a second, independent set alongside base's set 1.
+#
+# Everything is duplicated by design: its own ConfigMap (so it owns a
+# distinct AMF Set ID and therefore its own GUTI space), its own
+# Deployment, and its own N2 address. It shares the substrate (UDSF,
+# etcd, NRF) because sets are peers in one PLMN, not separate cores.
+#
+# The etcd pointer pool is keyed by (region, set) — see
+# nf/amf/pointerclaim.go — so set 2's replicas lease pointers from a
+# pool disjoint from set 1's automatically. No coordination needed.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: amf2-config
+  namespace: mmt-5gc
+data:
+  UDSF_ENDPOINT: http://udsf.mmt-5gc.svc.cluster.local:8080
+  UDSF_API_VERSION: v1
+
+  AMF_AUSF_ENDPOINT: http://ausf.mmt-5gc.svc.cluster.local:8080
+  AMF_NRF_ENDPOINT: http://nrf.mmt-5gc.svc.cluster.local:8080
+  AMF_NSSF_ENDPOINT: http://nssf.mmt-5gc.svc.cluster.local:8080
+  AMF_SMF_ENDPOINT: http://smf.mmt-5gc.svc.cluster.local:8080
+
+  AMF_SBI_ADDR: ":8080"
+  AMF_ADVERTISED_SBI_BASE: http://amf2.mmt-5gc.svc.cluster.local:8080
+  AMF_ADVERTISED_FQDN: amf2.mmt-5gc.svc.cluster.local
+
+  ETCD_ENDPOINTS: etcd.mmt-5gc.svc.cluster.local:2379
+  ETCD_DIAL_TIMEOUT: 5s
+  ETCD_SESSION_TTL: "30"
+  ETCD_OPERATION_TIMEOUT: 5s
+  AMF_SCHEDULER_PREFIX: /mmt/amf/timers/
+
+  AMF_NGAP_TRANSPORT: sctp
+  AMF_NGAP_ADDR: ":38412"
+
+  # THE identity difference: set id 2, not 1. Same PLMN and region —
+  # these are two sets of one AMF region, which is what lets a gNB
+  # treat them as alternatives for the same UEs. The pointer is a
+  # placeholder; AMF_POINTER_AUTO leases the real one per replica.
+  AMF_NAME: amf-set2
+  AMF_SERVED_GUAMI: "00f110:1:2:0"   # plmn-hex:region:set:pointer
+  # TS 38.413 §9.2.6.2 binds a non-empty Slice Support List to each PLMN.
+  AMF_PLMN_SUPPORT_LIST: '[{"plmn":"00f110","snssais":[{"sst":1,"sd":"010203"}]}]'
+  AMF_RELATIVE_CAPACITY: "128"
+  AMF_POINTER_AUTO: etcd
+
+  AMF_PROBE_ADDR: ":8081"
+  AMF_METRICS_ADDR: ":9090"
+  AMF_SERVING_NETWORK_NAME: "5G:mnc001.mcc001.3gppnetwork.org"
+---
+# Set 2's own N2 address. The gNB is configured with BOTH this and set
+# 1's, and chooses between them per UE. A plain LoadBalancer: inside
+# set 2 every replica is interchangeable.
+apiVersion: v1
+kind: Service
+metadata:
+  name: amf2-ngap
+  namespace: mmt-5gc
+  annotations:
+    metallb.universe.tf/address-pool: amf-ngap-pool
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  sessionAffinity: ClientIP
+  sessionAffinityConfig:
+    clientIP:
+      timeoutSeconds: 10800
+  selector:
+    app: amf2
+  ports:
+    - port: 38412
+      targetPort: 38412
+      protocol: SCTP
+      name: ngap
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: amf2
+  namespace: mmt-5gc
+spec:
+  type: ClusterIP
+  selector:
+    app: amf2
+  ports:
+    - { port: 8080, targetPort: 8080, name: sbi }
+    - { port: 9090, targetPort: 9090, name: metrics }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: amf2
+  namespace: mmt-5gc
+spec:
+  replicas: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: amf2
+  template:
+    metadata:
+      labels:
+        app: amf2
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app: amf2 }
+        # Keep the two sets off the same nodes where possible: a node
+        # loss should never take capacity from both sets at once. This
+        # is the point of having two — soft (ScheduleAnyway) so a small
+        # cluster still schedules.
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [amf, amf2]
+      containers:
+        - name: amf
+          image: mmtsc/amf:latest
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: { name: amf2-config }
+          env:
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: POD_IP
+              valueFrom: { fieldRef: { fieldPath: status.podIP } }
+            - name: AMF_POD_ADDR
+              value: "$(POD_IP):8081"
+          ports:
+            - { containerPort: 38412, protocol: SCTP, name: ngap }
+            - { containerPort: 8080, name: sbi }
+            - { containerPort: 8081, name: probe }
+            - { containerPort: 9090, name: metrics }
+          readinessProbe:
+            httpGet: { path: /readyz, port: probe }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            # EXPLICIT, not inherited. The Kubernetes default is 1s, and
+            # relying on it is how the SMF's N4 readiness check became a
+            # core-wide outage: /readyz ran a live PFCP heartbeat with a
+            # ~9s TS 29.244 retry budget, the kubelet gave up at 1s, and
+            # every SMF replica left the Service endpoints. health.Registry
+            # now answers within its own 800ms budget, so 2s is slack
+            # rather than the thing holding the probe up.
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: probe }
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          resources:
+            requests: { cpu: 200m, memory: 256Mi }
+            limits:   { cpu: 2,    memory: 1Gi }

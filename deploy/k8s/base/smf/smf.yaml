@@ -1,0 +1,112 @@
+# SMF — Session Management Function.
+#
+# Stateless pod: the SM context (UE IP, CP/UP SEIDs, N3 tunnel, SM
+# policy id, UP state) lives in UDSF (realm=smf); the UE IP ledger
+# lives in Postgres (mmt_smf). 2 replicas — any replica serves the
+# modify/release for a session a peer created (Phase-3 hinge pattern).
+#
+# The UPF (N4/PFCP peer) is Phase 6 of docs/implementation-plan.md;
+# SMF_UPF_N4_ADDR points at the `upf` service that lands then. Until
+# the UPF pod exists the SMF's N4 association retries with backoff
+# (platform/startup) rather than crash-looping.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: smf-config
+  namespace: mmt-5gc
+data:
+  NRF_REG_HEARTBEAT_SECONDS: ""
+  NRF_REG_CAPACITY: ""
+  # 3 SMF x PG_MAX_CONNS: sized with the CNPG max_connections in the
+  # ha-multinode overlay (400). Default 10 was the smallest queue on the
+  # PDU path (10k-cp rung).
+  PG_MAX_CONNS: "24"
+  UDSF_ENDPOINT: http://udsf.mmt-5gc.svc.cluster.local:8080
+  # Required operator UE pool. Qualification and environment overlays supply it.
+  SMF_UE_CIDR: ""
+  SMF_DEFAULT_QFI: ""
+  SMF_UPF_N4_ADDR: upf.mmt-5gc.svc.cluster.local:8805
+  SMF_N4_NODE_ID: smf.mmt-5gc.svc.cluster.local
+  SMF_SBI_ADDR: ":8080"
+  SMF_PROBE_ADDR: ":8081"
+  SMF_METRICS_ADDR: ":9090"
+  SMF_NRF_ENDPOINT: http://nrf.mmt-5gc.svc.cluster.local:8080
+  SMF_ADVERTISED_FQDN: smf.mmt-5gc.svc.cluster.local
+  SMF_NOTIFICATION_BASE: http://smf.mmt-5gc.svc.cluster.local:8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: smf
+  namespace: mmt-5gc
+spec:
+  type: ClusterIP
+  selector:
+    app: smf
+  ports:
+    - { port: 8080, targetPort: 8080, name: sbi }
+    - { port: 9090, targetPort: 9090, name: metrics }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: smf
+  namespace: mmt-5gc
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: smf
+  template:
+    metadata:
+      labels:
+        app: smf
+    spec:
+      containers:
+        - name: smf
+          image: mmtsc/smf:latest
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: { name: smf-config }
+          env:
+            # Required Secret contract. The operator supplies both values;
+            # the application has no migration-DSN fallback.
+            - name: PG_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: smf-postgres-dsns
+                  key: PG_DSN_DIRECT
+                  optional: false
+            - name: PG_MIGRATE_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: smf-postgres-dsns
+                  key: PG_MIGRATE_DSN
+                  optional: false
+          ports:
+            - { containerPort: 8080, name: sbi }
+            - { containerPort: 8081, name: probe }
+            - { containerPort: 9090, name: metrics }
+          readinessProbe:
+            httpGet: { path: /readyz, port: probe }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            # EXPLICIT. The Kubernetes default is 1s, and relying on it
+            # is how the N4 readiness defect became an outage: /readyz
+            # ran a live PFCP heartbeat carrying a ~9s TS 29.244 retry
+            # budget, the kubelet gave up at 1s, and every SMF replica
+            # left the Service endpoints — so the AMF could not dial the
+            # SMF AT ALL and every PDU session failed while the SMF pods
+            # themselves sat completely idle. The check is a cached
+            # memory read now, but the timeout is STATED rather than
+            # inherited so the next check added here cannot silently
+            # reintroduce the same coupling.
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            # CPU limit matches the AMF: the SMF is the other half of every PDU
+            # establishment and a 500m CFS quota throttles in 100 ms slices —
+            # latency the UE's T3580 pays for.
+            requests: { cpu: 200m, memory: 128Mi }
+            limits:   { cpu: 2,    memory: 512Mi }

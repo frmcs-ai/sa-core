@@ -1,0 +1,26 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../ha-multinode
+replicas:
+  - { name: amf, count: 1 }
+patches:
+  # ISOLATE amf for a unit-capacity benchmark: its own labelled node,
+  # Guaranteed integer CPU => exclusive cores under the static CPU
+  # manager. Everything else keeps floating on the control pool.
+  - target: { kind: Deployment, name: amf }
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: amf
+      spec:
+        template:
+          spec:
+            nodeSelector:
+              mmt.io/isolate: "amf"
+            containers:
+              - name: amf
+                resources:
+                  requests: { cpu: "4", memory: 1Gi }
+                  limits:   { cpu: "4", memory: 1Gi }

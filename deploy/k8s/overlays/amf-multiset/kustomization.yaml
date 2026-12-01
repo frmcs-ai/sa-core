@@ -1,0 +1,57 @@
+# Copyright (c) 2026 MakeMyTechnology. All rights reserved.
+#
+# amf-multiset — TWO AMF sets, the LB-free horizontal scaling unit.
+#
+# WHY A SECOND SET RATHER THAN MORE REPLICAS
+#
+# Adding replicas to one set scales that set's throughput, but one set
+# is still one GUTI space (10-bit set id, 6-bit pointer -> 64 AMFs per
+# set) and one blast radius. The set is the unit you multiply to keep
+# scaling, and it is the unit the RAN chooses between.
+#
+# HOW A gNB PICKS
+#
+# Each set advertises its served GUAMIs and Relative AMF Capacity in NG
+# Setup, refreshed by AMF Configuration Update. The gNB holds an
+# association to each set's N2 address and selects per UE (TS 23.501
+# §6.3.5): by GUAMI when the UE presents a 5G-GUTI, by capacity weight
+# otherwise. NAS Reroute (TS 38.413 §8.6.3) corrects a wrong pick —
+# see nf/amf/internal/ngap/reroute.go.
+#
+# Nothing in that path is a load balancer. Each Service below is a
+# plain LoadBalancer spreading associations over ITS OWN set's
+# replicas, which is always safe because a set's members share UDSF
+# state and are interchangeable.
+#
+# WHAT THE RAN NEEDS
+#
+# Both N2 addresses, once, at set-introduction time. That is a rare
+# planning action at SET granularity — not per-pod churn. Address
+# changes WITHIN a set afterwards ride AMF_N2_TNL_ENDPOINTS
+# (AMF TNL Association To Add, TS 38.413 §9.2.6.7) and need no RAN
+# config change at all.
+#
+# Apply on top of a cluster that already has the base substrate:
+#   kubectl apply -k deploy/k8s/overlays/amf-multiset
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: mmt-5gc
+
+resources:
+  - ../../base
+  - amf-set2.yaml
+
+patches:
+  # Set 1 keeps the base name/GUAMI; make its identity explicit so the
+  # two sets read symmetrically and nobody has to diff against base.
+  - target:
+      kind: ConfigMap
+      name: amf-config
+    patch: |
+      - op: replace
+        path: /data/AMF_NAME
+        value: amf-set1
+      - op: replace
+        path: /data/AMF_SERVED_GUAMI
+        value: "00f110:1:1:0"

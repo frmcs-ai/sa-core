@@ -1,0 +1,97 @@
+# Nnwdaf_AnalyticsInfo — NWDAF one-shot analytics query.
+#
+# LOCAL spec: specs/3gpp/ts_129520v190601p.pdf §4.3.2 (operations) +
+# §5.2.6.2 (data model).
+#
+# Slice-1 scope: the immediate analytics query — GetAnalytics
+# (TS 29.520 §4.3.2.2). A NF consumer (PCF/AMF/SMF) requests analytics
+# for a given event id; the NWDAF answers with the analytics data.
+# The NWDAF holds no per-request server state for this operation — it
+# is a stateless request/response, so any replica can answer. The
+# analytics inference core is a later slice.
+#
+# Every operation and schema carries a "TS 29.520 §x.y" cite so
+# tools/speccheck can confirm the local PDF contains that clause.
+
+openapi: 3.0.3
+info:
+  title: Nnwdaf_AnalyticsInfo
+  version: "1.4.0-rel19"
+  description: |
+    NWDAF — one-shot analytics query (TS 29.520 §4.3.2). Hand-curated
+    from the local 3GPP PDF; narrowed to GetAnalytics.
+  x-spec-source: specs/3gpp/ts_129520v190601p.pdf
+  x-spec-section: "TS 29.520 §4.3.2"
+
+servers:
+  - url: '{apiRoot}/nnwdaf-analyticsinfo/v1'
+    variables:
+      apiRoot:
+        default: https://example.com
+        description: TS 29.501 §6.1 — apiRoot.
+
+paths:
+
+  /analytics:
+    get:
+      operationId: GetAnalytics
+      summary: Request analytics for an event
+      description: |
+        TS 29.520 §4.3.2.2 (Nnwdaf_AnalyticsInfo_GetAnalytics). The
+        consumer requests analytics for an event id; the NWDAF returns
+        the analytics data.
+      parameters:
+        - name: event-id
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/NwdafEvent' }
+      responses:
+        '200':
+          description: TS 29.520 §4.3.2.2 — analytics returned.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalyticsData' }
+        '400':
+          description: Bad request (TS 29.520 §6.1).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '404':
+          description: No analytics for the event (TS 29.520 §6.1).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '500':
+          description: Internal error (TS 29.520 §6.1).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+components:
+  schemas:
+
+    AnalyticsData:
+      # TS 29.520 §5.2.6.2.2 — narrowed to the validity window + a
+      # single load-level datum with a confidence (the full per-event
+      # analytics tree is a later slice).
+      type: object
+      properties:
+        start:        { $ref: 'TS29571_CommonData.yaml#/components/schemas/DateTime' }
+        expiry:       { $ref: 'TS29571_CommonData.yaml#/components/schemas/DateTime' }
+        timeStampGen: { $ref: 'TS29571_CommonData.yaml#/components/schemas/DateTime' }
+        loadLevel:    { type: integer, description: "Observed load level (0..100) computed from collected data." }
+        confidence:   { type: integer, description: "Confidence of a prediction (0..100); absent for an observed-window average." }
+
+    NwdafEvent:
+      # TS 29.520 §5.1.6.2.3 (EventSubscription) — analytics event id,
+      # narrowed to the common Rel-19 events.
+      type: string
+      enum:
+        - SLICE_LOAD_LEVEL
+        - NETWORK_PERFORMANCE
+        - NF_LOAD
+        - SERVICE_EXPERIENCE
+        - UE_MOBILITY
+        - UE_COMMUNICATION
+        - QOS_SUSTAINABILITY
+        - ABNORMAL_BEHAVIOUR

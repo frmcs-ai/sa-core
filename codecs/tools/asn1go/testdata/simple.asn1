@@ -1,0 +1,43 @@
+-- Copyright (c) 2026 MakeMyTechnology. All rights reserved.
+--
+TestModule DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+
+    maxItems INTEGER ::= 256
+
+    Priority ::= ENUMERATED {
+        spare(0),
+        low(1),
+        medium(2),
+        high(3),
+        ...
+    }
+
+    ItemID ::= INTEGER (0..65535)
+
+    ItemName ::= PrintableString (SIZE(1..150, ...))
+
+    Item ::= SEQUENCE {
+        id          ItemID,
+        name        ItemName,
+        priority    Priority,
+        data        OCTET STRING (SIZE(0..1024)) OPTIONAL,
+        tags        BIT STRING (SIZE(8)) OPTIONAL,
+        ...
+    }
+
+    ItemList ::= SEQUENCE (SIZE(1..maxItems)) OF Item
+
+    FailureReason ::= ENUMERATED {
+        unspecified(0),
+        notFound(1),
+        unauthorized(2),
+        ...
+    }
+
+    Response ::= CHOICE {
+        success     ItemList,
+        failure     FailureReason,
+        ...
+    }
+
+END

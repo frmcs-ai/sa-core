@@ -1,0 +1,10 @@
+[
+  {"id":"IC101","area":"western","kind":"scheduled","devices":180,
+   "from":"2026-08-15T07:10:00Z","until":"2026-08-15T07:55:00Z"},
+  {"id":"IC103","area":"western","kind":"scheduled","devices":180,
+   "from":"2026-08-15T07:14:00Z","until":"2026-08-15T08:02:00Z"},
+  {"id":"FR220","area":"western","kind":"scheduled","devices":40,
+   "from":"2026-08-15T07:20:00Z","until":"2026-08-15T09:10:00Z"},
+  {"id":"ENG9","area":"western","kind":"engineering","devices":12,
+   "from":"2026-08-15T23:30:00Z","until":"2026-08-16T04:00:00Z"}
+]

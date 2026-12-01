@@ -1,0 +1,81 @@
+<!doctype html>
+<!-- Copyright (c) 2026 MakeMyTechnology. All rights reserved. -->
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MMT Studio Core — OAM Console</title>
+  <link rel="stylesheet" href="/static/vendor/bootstrap.min.css">
+  <link rel="stylesheet" href="/static/vendor/bootstrap-icons.css">
+  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/frmcs-theme.css">
+</head>
+<body>
+  <!-- Top bar -->
+  <nav class="navbar navbar-expand navbar-dark app-navbar px-3">
+    <span class="navbar-brand d-flex align-items-center gap-2 mb-0">
+      <svg class="frmcs-mark" viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="#00e5ff" stroke-width="2"/><path d="M4 16h24" stroke="#2dff9e" stroke-width="2"/><circle cx="16" cy="16" r="4" fill="#b14cff"/></svg>
+      <span>MMT Studio Core <span class="fw-normal opacity-75">· OAM Console</span></span>
+    </span>
+    <div class="ms-auto d-flex align-items-center gap-3" id="summary">
+      <span class="navbar-text small text-white-50">loading…</span>
+    </div>
+    <span id="mode" class="ms-3"></span>
+    <button class="btn btn-sm btn-outline-light ms-2" id="refreshBtn" title="Refresh now">
+      <i class="bi bi-arrow-clockwise"></i>
+    </button>
+    <button class="btn btn-sm btn-outline-light ms-2" id="themeBtn" title="Toggle theme">
+      <i class="bi bi-sun"></i>
+    </button>
+  </nav>
+
+  <div class="container-fluid">
+    <div class="row g-0 app-shell">
+      <!-- Left pane: blocks -->
+      <aside class="col-12 col-md-4 col-lg-3 app-sidebar border-end">
+        <div class="p-2 border-bottom bg-body-tertiary sticky-top">
+          <div class="input-group input-group-sm">
+            <span class="input-group-text"><i class="bi bi-search"></i></span>
+            <input id="filter" class="form-control" placeholder="Filter network functions…" autocomplete="off">
+          </div>
+        </div>
+        <div id="blocks" class="sidebar-scroll"></div>
+      </aside>
+
+      <!-- Right pane: detail -->
+      <main class="col app-detail">
+        <div id="detail" class="p-4 text-secondary d-flex align-items-center justify-content-center h-100">
+          <div class="text-center">
+            <i class="bi bi-diagram-3 display-4 d-block mb-2 opacity-50"></i>
+            Select a network function on the left.
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Config edit modal -->
+  <div class="modal fade" id="cfgModal" tabindex="-1">
+    <div class="modal-dialog">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title">Edit configuration</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <label class="form-label small text-secondary mb-1" id="cfgKey"></label>
+          <input id="cfgValue" class="form-control">
+          <div class="form-text">Configuration management (CM) — written to the local model. Wire to live NF config to apply.</div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+          <button class="btn btn-primary" id="cfgSave">Save</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/vendor/bootstrap.bundle.min.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

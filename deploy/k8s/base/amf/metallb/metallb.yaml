@@ -1,0 +1,32 @@
+# MetalLB IP pool for the AMF's external SCTP listener.
+#
+# These CRs assume MetalLB is installed cluster-wide in the metallb-
+# system namespace (typical install: `kubectl apply -f
+# https://raw.githubusercontent.com/metallb/metallb/v0.14.x/config/manifests/metallb-native.yaml`).
+#
+# Explicit IP range, NOT a /29. MetalLB's L2 mode treats every address
+# in a CIDR as usable (it never reserves network/broadcast), so a
+# /29 written as `172.30.0.10/29` actually expands to .8-.15 and
+# MetalLB hands out .8 (the lowest) first — which is the wrong
+# address (we want .10 to match the tester's baseline.yaml).
+# Using a literal `start-end` range pins the lowest assignable
+# address. Operator overlays should override .spec.addresses to
+# whatever pool the actual cluster owns.
+---
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: amf-ngap-pool
+  namespace: metallb-system
+spec:
+  addresses:
+    - 172.30.0.10-172.30.0.14
+---
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: amf-ngap-l2
+  namespace: metallb-system
+spec:
+  ipAddressPools:
+    - amf-ngap-pool

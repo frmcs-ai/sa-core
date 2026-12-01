@@ -1,0 +1,450 @@
+# Copyright (c) 2026 MakeMyTechnology. All rights reserved.
+#
+# ha-multinode — the REAL multi-machine overlay (Phase 1 of the scale
+# program). Where `prod` only bumps replica counts, this overlay makes
+# node placement a CONTRACT:
+#
+#   node pools (labels + taints, applied by the cluster provisioner):
+#     mmt.io/pool=control   >=3 workers, untainted — all control-plane NFs
+#     mmt.io/pool=state     3 nodes, taint mmt.io/pool=state:NoSchedule
+#                           — Postgres(CNPG) / Valkey+Sentinel / etcd x3
+#     mmt.io/pool=upf       >=1 node,  taint mmt.io/pool=upf:NoSchedule
+#                           — UPF + N3IWF (hugepages / vfio ENA)
+#
+#   - Hard topology spread (DoNotSchedule) on every NF: 3 replicas
+#     REQUIRE 3 control workers; a node loss leaves 2/3 serving and the
+#     third pod re-schedules when a replacement node joins.
+#   - PodDisruptionBudgets on the session-path NFs + state tier.
+#   - HPAs on the stateless session-path NFs (needs metrics-server).
+#   - State tier HA: etcd 3-member RAFT quorum; Postgres via CNPG
+#     (3 instances, sync standby — needs the CNPG operator installed);
+#     Valkey primary/replica x3 + Sentinel x3 + HAProxy front so the
+#     UDSF keeps dialing valkey:6379 unchanged.
+#
+# Fresh-cluster only: the etcd 3-member bootstrap and the CNPG cluster
+# assume empty PVCs (initial-cluster-state=new / initdb). Do not apply
+# on top of a live single-node substrate.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: mmt-5gc
+
+resources:
+  - ../../base
+  - pdb.yaml
+  - hpa.yaml
+  - postgres-cnpg.yaml
+  - pgbouncer.yaml     # transaction pooler: backends stop scaling with pods
+  - valkey-ha.yaml
+  - descheduler.yaml   # rebalance spread violators — k8s never does on its own
+
+replicas:
+  - { name: nrf,  count: 3 }
+  - { name: nssf, count: 3 }
+  - { name: udr,  count: 3 }
+  - { name: udm,  count: 3 }
+  - { name: ausf, count: 3 }
+  - { name: udsf, count: 3 }
+  - { name: amf,  count: 3 }
+  - { name: smf,  count: 3 }
+  - { name: pcf,  count: 3 }
+  # ── Not part of the ha-multinode bench build set: replicas 0 IN THE
+  # MANIFEST. The builder ships 11 images (upf amf smf udm udr ausf nrf
+  # nssf pcf udsf chf); everything else would sit in ImagePullBackOff
+  # forever. A post-apply `kubectl scale` was undone by every later
+  # `apply -k` (bit us live twice in build 2). Re-enable per NF as its
+  # image joins the build. ──
+  - { name: adrf,   count: 0 }
+  - { name: af,     count: 0 }
+  - { name: dccf,   count: 0 }
+  - { name: gmlc,   count: 0 }
+  - { name: lmf,    count: 0 }
+  - { name: mfaf,   count: 0 }
+  - { name: n3iwf,  count: 0 }
+  - { name: naif,   count: 0 }
+  - { name: nsacf,  count: 0 }
+  - { name: nwdaf,  count: 0 }
+  - { name: smsf,   count: 0 }
+  - { name: tsctsf, count: 0 }
+  - { name: tsnaf,  count: 0 }
+
+patches:
+  # ── 1. Every NF Deployment: pin to the control pool + HARD spread ──
+  # ONE patch spreads every NF: labelSelector = the part-of common
+  # label every base pod carries, matchLabelKeys:[app] narrows it to
+  # same-app pods (k8s 1.31 REJECTS matchLabelKeys without a
+  # labelSelector — server-side validation, invisible to kustomize
+  # build). DoNotSchedule = the ">=3 machines" contract is enforced by
+  # the scheduler, not by hope.
+  - target:
+      kind: Deployment
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: unused
+      spec:
+        template:
+          spec:
+            nodeSelector:
+              mmt.io/pool: control
+            topologySpreadConstraints:
+              - maxSkew: 1
+                topologyKey: kubernetes.io/hostname
+                whenUnsatisfiable: DoNotSchedule
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/part-of: mmt-studio-core
+                matchLabelKeys: ["app"]
+
+  # ── 1b. AMF: HARD one-per-node. Under externalTrafficPolicy=Local
+  # the AMF's node spread IS the N2 entry surface (N nodes = N entry
+  # points with source IP preserved). The generic patch above spreads
+  # by the part-of label with matchLabelKeys, but the base AMF carries
+  # its own ScheduleAnyway constraint and any restart while a node is
+  # briefly full lets two AMFs land together — halving N2 entry until
+  # someone notices (bit us live twice). Replace with DoNotSchedule on
+  # app=amf; if only 2 control nodes are Ready the 3rd AMF stays
+  # Pending, visibly, which is the correct answer.
+  - target:
+      kind: Deployment
+      name: amf
+    # JSON6902 REPLACE, not a strategic-merge patch. Both this and the
+    # generic constraint above key on topologyKey=kubernetes.io/hostname,
+    # which is the patchMergeKey for topologySpreadConstraints — so a
+    # merge FUSES them: the generic patch's matchLabelKeys:["app"] lands
+    # on this labelSelector's {app: amf}, and the API server rejects
+    # "app exists in both matchLabelKeys and labelSelector". The whole
+    # Deployment then fails to apply, which on a fresh cluster means NO
+    # AMF AT ALL (found exactly that way on the 2026-08-16 rebuild; on a
+    # cluster where the AMF already existed the error scrolled past and
+    # the old object stayed, so it looked like it worked).
+    # Replacing the array outright leaves nothing to merge.
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: DoNotSchedule
+            labelSelector:
+              matchLabels: { app: amf }
+
+  # ── 1c. UDR OAM NodePort — DECLARED here, not patched after apply.
+  # Every rung provisions subscribers over Nudr from outside the
+  # cluster (the tester's OAM path). A post-apply `kubectl patch` was
+  # silently reverted by the next `apply -k`, and the whole build-2
+  # sweep failed to provision (bit us live). Anything a rung depends
+  # on must live in the manifests so re-applying can never undo it.
+  - target:
+      kind: Service
+      name: udr
+    patch: |-
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: udr
+      spec:
+        type: NodePort
+        ports:
+          - { port: 8080, targetPort: 8080, name: sbi, nodePort: 31358 }
+          - { port: 9090, targetPort: 9090, name: metrics }
+
+  # ── 2. UPF + N3IWF: dataplane pool (hugepages / vfio), tolerated ──
+  - target:
+      kind: Deployment
+      name: upf
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: upf
+      spec:
+        template:
+          spec:
+            nodeSelector:
+              mmt.io/pool: upf
+            tolerations:
+              - { key: mmt.io/pool, operator: Equal, value: upf, effect: NoSchedule }
+  - target:
+      kind: Deployment
+      name: n3iwf
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: n3iwf
+      spec:
+        template:
+          spec:
+            nodeSelector:
+              mmt.io/pool: upf
+            tolerations:
+              - { key: mmt.io/pool, operator: Equal, value: upf, effect: NoSchedule }
+
+  # ── 3. State tier: state pool + hard spread across its 3 nodes ──
+  - target:
+      kind: StatefulSet
+      name: etcd
+    patch: |-
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: etcd
+      spec:
+        replicas: 3
+        template:
+          spec:
+            nodeSelector:
+              mmt.io/pool: state
+            tolerations:
+              - { key: mmt.io/pool, operator: Equal, value: state, effect: NoSchedule }
+            topologySpreadConstraints:
+              - maxSkew: 1
+                topologyKey: kubernetes.io/hostname
+                whenUnsatisfiable: DoNotSchedule
+                labelSelector:
+                  matchLabels:
+                    app: etcd
+  # etcd 3-member RAFT bootstrap (base hard-codes a 1-member cluster).
+  # Replace the WHOLE command — patching a single index is brittle (the
+  # first live run replaced --initial-advertise-peer-urls by accident,
+  # leaving a duplicate --initial-cluster where the 1-member one won).
+  # podManagementPolicy Parallel: with OrderedReady, etcd-0 alone can
+  # never reach 3-member quorum -> never Ready -> etcd-1 never starts.
+  - target:
+      kind: StatefulSet
+      name: etcd
+    patch: |-
+      - op: add
+        path: /spec/podManagementPolicy
+        value: Parallel
+      - op: replace
+        path: /spec/template/spec/containers/0/command
+        value:
+          - /usr/local/bin/etcd
+          # (peer DNS below needs publishNotReadyAddresses on the
+          # headless service — patched further down — or the 3 members
+          # can never resolve each other before Ready: DNS deadlock)
+          - --name=$(POD_NAME)
+          - --data-dir=/var/lib/etcd/data
+          - --listen-client-urls=http://0.0.0.0:2379
+          - --advertise-client-urls=http://$(POD_NAME).etcd-headless.mmt-5gc.svc.cluster.local:2379
+          - --listen-peer-urls=http://0.0.0.0:2380
+          - --initial-advertise-peer-urls=http://$(POD_NAME).etcd-headless.mmt-5gc.svc.cluster.local:2380
+          - --initial-cluster=etcd-0=http://etcd-0.etcd-headless.mmt-5gc.svc.cluster.local:2380,etcd-1=http://etcd-1.etcd-headless.mmt-5gc.svc.cluster.local:2380,etcd-2=http://etcd-2.etcd-headless.mmt-5gc.svc.cluster.local:2380
+          - --initial-cluster-state=new
+          - --initial-cluster-token=mmt-5gc-etcd
+          # QUOTA + COMPACTION. `op: replace` on the whole command means
+          # ANY flag the base sets and this list omits is silently
+          # dropped -- and these three were. The HA deployment therefore
+          # ran on etcd's DEFAULT 2 GiB quota with NO compaction, while
+          # base/substrate/etcd.yaml reassuringly said 8 GiB.
+          #
+          # At 1M the AMF arms T3560/T3550/T3512 per UE IN ETCD. MVCC
+          # keeps every superseded revision until compaction, so the DB
+          # reached 2.1 GB (raft index 6.4M), etcd raised a cluster-wide
+          # NOSPACE alarm and went READ-ONLY. Every timer arm then failed
+          # with "mvcc: database space exceeded", 12,671 gmm dispatches
+          # failed, NGAP associations collapsed 2000 -> 426, and all 28
+          # tester shards stopped within the SAME SECOND.
+          #
+          # Compaction is what actually bounds the DB; the quota is the
+          # backstop. Time-based retention suits a timer keyspace whose
+          # write rate varies with load far better than a revision count.
+          - --quota-backend-bytes=6442450944
+          - --auto-compaction-mode=periodic
+          - --auto-compaction-retention=5m
+          # Reclaim the space compaction frees. Without this the file
+          # never shrinks and the quota is hit again on the next rung.
+          - --experimental-bootstrap-defrag-threshold-megabytes=512
+
+  # etcd headless service: publish not-ready addresses — the 3 members
+  # must resolve each other's peer DNS BEFORE any is Ready, or the
+  # 3-member bootstrap deadlocks (bit us live: all Running, none Ready).
+  - target:
+      kind: Service
+      name: etcd-headless
+    patch: |-
+      - op: add
+        path: /spec/publishNotReadyAddresses
+        value: true
+
+  # ── 3b. N2/NGAP exposure on AWS: NodePort with a FIXED port ──
+  # MetalLB L2 VIPs don't work on AWS (no gratuitous ARP) and NLB has
+  # no SCTP — so N2 is a NodePort reachable on EVERY control worker's
+  # IP. gNBs get a LIST of worker IPs; losing a machine = reconnect to
+  # the next IP (the machine-kill test drives exactly this). The real
+  # distributed SCTP-LB story is Phase 3. Port is EXPLICIT (30412):
+  # k3s/k8s auto-assigns when unset, which broke the traffic-run gate.
+  - target:
+      kind: Service
+      name: amf-ngap
+    patch: |-
+      - op: replace
+        path: /spec/type
+        value: NodePort
+      - op: add
+        path: /spec/ports/0/nodePort
+        value: 30412
+
+  # ── 3c. MetalLB CRs: dropped — L2/ARP VIPs don't work on AWS and
+  # the CRDs aren't installed there; N2 is the NodePort above.
+  - target:
+      group: metallb.io
+      kind: IPAddressPool
+    patch: |-
+      $patch: delete
+      apiVersion: metallb.io/v1beta1
+      kind: IPAddressPool
+      metadata:
+        name: unused
+  - target:
+      group: metallb.io
+      kind: L2Advertisement
+    patch: |-
+      $patch: delete
+      apiVersion: metallb.io/v1beta1
+      kind: L2Advertisement
+      metadata:
+        name: unused
+
+  # ── 4. Base single-node Postgres: STS removed; the existing
+  # `postgres` Service becomes an ExternalName CNAME to the CNPG
+  # read-write service (always the current primary) so every NF's
+  # PG_DSN host keeps working unchanged.
+  - target:
+      kind: StatefulSet
+      name: postgres
+    patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: postgres
+  - target:
+      kind: Service
+      name: postgres
+    patch: |-
+      - op: replace
+        path: /spec
+        value:
+          type: ExternalName
+          externalName: postgres-ha-rw.mmt-5gc.svc.cluster.local
+
+  # 4b. Postgres CONNECTION FAN-OUT (audit 6). Runtime traffic is
+  # re-pointed at the PgBouncer pooler so the number of Postgres
+  # BACKENDS stops scaling with pod count; the `postgres` name above
+  # stays DIRECT and is what migrations keep using.
+  #
+  # Each pooled NF therefore gets three coordinated values, and all
+  # three must move together:
+  #
+  #   PG_DSN             -> Secret key PG_DSN_POOLED (transaction mode)
+  #   PG_MIGRATE_DSN     -> required Secret key PG_MIGRATE_DSN (direct;
+  #                         golang-migrate's
+  #                         pg_advisory_lock is SESSION scoped and a
+  #                         transaction pool silently voids it)
+  #   PG_QUERY_EXEC_MODE -> cache_describe (pgx must not use named
+  #                         server-side prepared statements when the
+  #                         backend changes every transaction)
+  #
+  # PG_MIN_CONNS drops to 0 as well: it is connections each pod HOLDS
+  # OPEN at idle, and keeping a warm pool per pod in front of a pooler
+  # whose entire job is to be the warm pool defeats the point.
+  - target: { kind: Deployment, name: nrf }
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: nrf }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: nrf
+                env:
+                  - name: PG_DSN
+                    valueFrom:
+                      secretKeyRef:
+                        name: nrf-postgres-dsns
+                        key: PG_DSN_POOLED
+                        optional: false
+  - target: { kind: ConfigMap, name: nrf-config }
+    patch: |-
+      - op: add
+        path: /data/PG_QUERY_EXEC_MODE
+        value: cache_describe
+      - op: add
+        path: /data/PG_MIN_CONNS
+        value: "0"
+  - target: { kind: Deployment, name: smf }
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: smf }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: smf
+                env:
+                  - name: PG_DSN
+                    valueFrom:
+                      secretKeyRef:
+                        name: smf-postgres-dsns
+                        key: PG_DSN_POOLED
+                        optional: false
+  - target: { kind: ConfigMap, name: smf-config }
+    patch: |-
+      - op: add
+        path: /data/PG_QUERY_EXEC_MODE
+        value: cache_describe
+      - op: add
+        path: /data/PG_MIN_CONNS
+        value: "0"
+  - target: { kind: Deployment, name: udr }
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: udr }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: udr
+                env:
+                  - name: PG_DSN
+                    valueFrom:
+                      secretKeyRef:
+                        name: udr-postgres-dsns
+                        key: PG_DSN_POOLED
+                        optional: false
+  - target: { kind: ConfigMap, name: udr-config }
+    patch: |-
+      - op: add
+        path: /data/PG_QUERY_EXEC_MODE
+        value: cache_describe
+      - op: add
+        path: /data/PG_MIN_CONNS
+        value: "0"
+
+  # ── 5. Base single-node Valkey: STS removed; the existing `valkey`
+  # Service is re-pointed at the HAProxy front (valkey-ha.yaml), so
+  # the UDSF client config is untouched.
+  - target:
+      kind: StatefulSet
+      name: valkey
+    patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: valkey
+  - target:
+      kind: Service
+      name: valkey
+    patch: |-
+      - op: replace
+        path: /spec/selector
+        value:
+          app: valkey-haproxy

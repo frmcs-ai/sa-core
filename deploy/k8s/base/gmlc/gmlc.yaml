@@ -1,0 +1,74 @@
+# GMLC — Gateway Mobile Location Centre.
+#
+# Ngmlc_Location ProvideLocation is a stateless query; no external
+# store. 2 replicas — any replica answers after a peer is killed.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gmlc-config
+  namespace: mmt-5gc
+data:
+  NRF_REG_HEARTBEAT_SECONDS: ""
+  NRF_REG_CAPACITY: ""
+  UDSF_ENDPOINT: http://udsf.mmt-5gc.svc.cluster.local:8080
+  GMLC_SBI_ADDR: ":8080"
+  GMLC_PROBE_ADDR: ":8081"
+  GMLC_METRICS_ADDR: ":9090"
+  GMLC_NRF_ENDPOINT: http://nrf.mmt-5gc.svc.cluster.local:8080
+  GMLC_ADVERTISED_FQDN: gmlc.mmt-5gc.svc.cluster.local
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gmlc
+  namespace: mmt-5gc
+spec:
+  type: ClusterIP
+  selector:
+    app: gmlc
+  ports:
+    - { port: 8080, targetPort: 8080, name: sbi }
+    - { port: 9090, targetPort: 9090, name: metrics }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gmlc
+  namespace: mmt-5gc
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: gmlc
+  template:
+    metadata:
+      labels:
+        app: gmlc
+    spec:
+      containers:
+        - name: gmlc
+          image: mmtsc/gmlc:latest
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: { name: gmlc-config }
+          ports:
+            - { containerPort: 8080, name: sbi }
+            - { containerPort: 8081, name: probe }
+            - { containerPort: 9090, name: metrics }
+          readinessProbe:
+            httpGet: { path: /readyz, port: probe }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            # EXPLICIT, not inherited. The Kubernetes default is 1s, and
+            # relying on it is how the SMF's N4 readiness check became a
+            # core-wide outage: /readyz ran a live PFCP heartbeat with a
+            # ~9s TS 29.244 retry budget, the kubelet gave up at 1s, and
+            # every SMF replica left the Service endpoints. health.Registry
+            # now answers within its own 800ms budget, so 2s is slack
+            # rather than the thing holding the probe up.
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits:   { cpu: 500m, memory: 512Mi }

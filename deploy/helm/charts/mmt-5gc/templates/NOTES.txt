@@ -1,0 +1,15 @@
+MMT Studio 5G core ({{ .Chart.Name }}-{{ .Chart.Version }}) installed into namespace {{ .Values.global.namespace }}.
+
+PostgreSQL credentials are not rendered by this chart. The installation
+requires postgres-cluster-credentials plus nrf-postgres-dsns,
+smf-postgres-dsns, and udr-postgres-dsns in the namespace. See the chart
+README for the exact key contract.
+
+Watch it come up:
+  kubectl -n {{ .Values.global.namespace }} get pods,deploy,statefulset
+
+AMF N2/NGAP (point the gNB / tester here once MetalLB assigns the VIP):
+  kubectl -n {{ .Values.global.namespace }} get svc amf-ngap -o wide
+
+The UDR ships empty — subscriber provisioning is owned by the BSS/OSS studio
+(mmt-studio-bss-oss). Seed test subscribers there or via SQL.

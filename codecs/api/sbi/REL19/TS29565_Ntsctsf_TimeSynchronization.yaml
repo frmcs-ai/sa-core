@@ -1,0 +1,114 @@
+# Ntsctsf_TimeSynchronization — TSCTSF time-synchronization exposure.
+#
+# LOCAL spec: specs/3gpp/ts_129565v190700p.pdf §5.2.2 (operations) +
+# §6.1.6.2 (data model).
+#
+# Slice-1 scope: the time-synchronization exposure subscription
+# lifecycle — ConfigCreate (TS 29.565 §5.2.2.2) and ConfigDelete
+# (§5.2.2.7.2). A NF/AF consumer subscribes the (g)PTP time-sync
+# service for a set of UEs on a DNN; the TSCTSF stores the config and
+# (in the full flow) drives Npcf_PolicyAuthorization toward the PCF.
+# The QoSandTSCAssistance and ASTI services, the PCF fan-out, and the
+# (g)PTP grandmaster wiring are later slices. The subscription lives
+# in UDSF (realm=tsctsf) so any TSCTSF replica can serve the
+# ConfigDelete for a subscription a killed peer created.
+#
+# Every operation and schema carries a "TS 29.565 §x.y" cite so
+# tools/speccheck can confirm the local PDF contains that clause.
+
+openapi: 3.0.3
+info:
+  title: Ntsctsf_TimeSynchronization
+  version: "1.2.0-rel19"
+  description: |
+    TSCTSF — time-synchronization exposure (TS 29.565 §5.2.2).
+    Hand-curated from the local 3GPP PDF; narrowed to ConfigCreate +
+    ConfigDelete.
+  x-spec-source: specs/3gpp/ts_129565v190700p.pdf
+  x-spec-section: "TS 29.565 §5.2.2"
+
+servers:
+  - url: '{apiRoot}/ntsctsf-time-sync/v1'
+    variables:
+      apiRoot:
+        default: https://example.com
+        description: TS 29.501 §6.1 — apiRoot.
+
+paths:
+
+  /subscriptions:
+    post:
+      operationId: ConfigCreate
+      summary: Create a time-synchronization exposure subscription
+      description: |
+        TS 29.565 §5.2.2.2 (Ntsctsf_TimeSynchronization_ConfigCreate).
+        The consumer posts the time-sync exposure config; the TSCTSF
+        creates the subscription resource.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TimeSyncExposureSubsc' }
+      responses:
+        '201':
+          description: |
+            TS 29.565 §5.2.2.2 — subscription created. Location carries
+            {apiRoot}/ntsctsf-time-sync/v1/subscriptions/{subscriptionId}.
+          headers:
+            Location:
+              required: true
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TimeSyncExposureSubsc' }
+        '400':
+          description: Bad request (TS 29.565 §6.1.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '500':
+          description: Internal error (TS 29.565 §6.1.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+  /subscriptions/{subscriptionId}:
+    delete:
+      operationId: ConfigDelete
+      summary: Delete a time-synchronization exposure subscription
+      description: |
+        TS 29.565 §5.2.2.7.2 (Ntsctsf_TimeSynchronization_ConfigDelete).
+        The consumer deletes the subscription resource.
+      parameters:
+        - name: subscriptionId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204':
+          description: TS 29.565 §5.2.2.7.2 — subscription deleted.
+        '404':
+          description: Unknown subscriptionId (TS 29.565 §6.1.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '500':
+          description: Internal error (TS 29.565 §6.1.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+components:
+  schemas:
+
+    TimeSyncExposureSubsc:
+      # TS 29.565 §6.1.6.2.2 — narrowed to the mandatory subscription
+      # core (the full UE-set / (g)PTP-instance tree is a later slice).
+      type: object
+      required: [dnn, subsNotifUri]
+      properties:
+        dnn:          { type: string, description: "DNN (TS 23.003)." }
+        subsNotifUri: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Uri' }
+        supis:
+          type: array
+          items: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Supi' }

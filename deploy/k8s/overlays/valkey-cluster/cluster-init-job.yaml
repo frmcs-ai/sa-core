@@ -1,0 +1,79 @@
+# Copyright (c) 2026 MakeMyTechnology. All rights reserved.
+#
+# Form the cluster ONCE: assign the 16384 slots across the 3 primaries
+# and attach one replica to each.
+#
+# A StatefulSet gets the processes running but does NOT make them a
+# cluster — until CLUSTER MEET + slot assignment happens they are six
+# independent nodes that answer PING and refuse every keyed command with
+# CLUSTERDOWN. That gap is the classic "the pods are Ready so it must be
+# fine" trap, which is why this Job exists rather than a README step.
+#
+# It is IDEMPOTENT: if the cluster is already formed it exits 0 without
+# touching anything, so a re-apply or a Job re-run cannot reshard a live
+# store underneath its traffic.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: valkey-cluster-init
+  namespace: mmt-5gc
+spec:
+  backoffLimit: 10
+  template:
+    metadata:
+      labels: { app: valkey-cluster-init }
+    spec:
+      restartPolicy: OnFailure
+      nodeSelector: { mmt.io/pool: state }
+      tolerations:
+        - { key: mmt.io/pool, operator: Equal, value: state, effect: NoSchedule }
+      containers:
+        - name: init
+          image: valkey/valkey:7-alpine
+          command: ["sh", "-c"]
+          args:
+            - |
+              set -eu
+              NS=mmt-5gc
+              DOM="valkey-cluster-nodes.$NS.svc.cluster.local"
+              NODES=""
+              for i in 0 1 2 3 4 5; do
+                NODES="$NODES valkey-cluster-$i.$DOM:6379"
+              done
+
+              # 1. Wait for every node to answer. `create` against a
+              #    half-started set assigns slots to whoever replied and
+              #    leaves the rest orphaned.
+              for n in $NODES; do
+                h=${n%:*}
+                until valkey-cli -h "$h" ping 2>/dev/null | grep -q PONG; do
+                  echo "waiting for $h"; sleep 2
+                done
+              done
+              echo "all 6 nodes answering"
+
+              # 2. ALREADY FORMED? cluster_state:ok means slots are
+              #    assigned and served. Exiting here is what makes this
+              #    Job safe to re-run against a live store -- `create`
+              #    would refuse anyway, but refusing with a non-zero exit
+              #    would leave the Job in Error and look like a fault.
+              if valkey-cli -h "valkey-cluster-0.$DOM" cluster info 2>/dev/null \
+                   | grep -q '^cluster_state:ok'; then
+                echo "cluster already formed — nothing to do"
+                valkey-cli -h "valkey-cluster-0.$DOM" cluster info | grep -E 'cluster_(state|known_nodes|size)'
+                exit 0
+              fi
+
+              # 3. Form it. --cluster-replicas 1 pairs each primary with
+              #    one replica, and valkey-cli places the pairs on
+              #    different nodes where the topology allows.
+              echo "forming cluster over: $NODES"
+              yes yes | valkey-cli --cluster create $NODES --cluster-replicas 1
+
+              # 4. PROVE it rather than trusting the exit code.
+              valkey-cli -h "valkey-cluster-0.$DOM" cluster info | grep -E 'cluster_(state|known_nodes|size)'
+              valkey-cli -h "valkey-cluster-0.$DOM" cluster info | grep -q '^cluster_state:ok'
+              echo "cluster formed: 3 primaries + 3 replicas, 16384 slots assigned"
+          resources:
+            requests: { cpu: 100m, memory: 64Mi }
+            limits:   { cpu: 500m, memory: 256Mi }

@@ -1,0 +1,178 @@
+# Copyright (c) 2026 MakeMyTechnology. All rights reserved.
+#
+# PgBouncer in front of the CNPG cluster — the fix for the Postgres
+# connection fan-out (docs/INFRASTRUCTURE-AUDIT-500M.md §6).
+#
+# THE PROBLEM. Postgres is process-per-connection, so the ceiling is a
+# BACKEND COUNT, not a query rate. PG_MAX_CONNS defaults to 10 per pod
+# and every NF pod opens its own pool, so demand on the database scales
+# with POD COUNT. Today's 3+3+3 replicas already sum to 150 client
+# connections and the CNPG cluster had to be raised to max_connections
+# 400 after sitting at "too many clients" on the default 100. At the
+# 500M shape — a regional SMF fleet in the low thousands of pods — the
+# same arithmetic gives tens of thousands of backends against one
+# cluster, which is one to two orders of magnitude past what a tuned
+# Postgres serves.
+#
+# THE FIX. A transaction-mode pooler decouples the two counts: NF pods
+# hold cheap CLIENT connections to PgBouncer, PgBouncer holds a small
+# fixed set of SERVER connections to Postgres, and a backend is returned
+# at every COMMIT rather than at disconnect. Client connections then
+# scale with pods; backends do not.
+#
+# WHY THE CNPG Pooler CRD RATHER THAN A HAND-ROLLED DEPLOYMENT. The
+# operator is already here, and it owns the two things that are easy to
+# get wrong by hand: the auth_query user (so PgBouncer can authenticate
+# clients without a static userlist that drifts from the cluster's
+# roles) and following a failover, since the pooler targets the cluster
+# by name and not by a pod address.
+#
+# NOTE, AND IT IS LOAD-BEARING: that auth_query setup is automatic ONLY
+# because no secret is specified below. CNPG then creates the
+# `cnpg_pooler_pgbouncer` role, the lookup function in the `postgres`
+# database, and the user's TLS certificate, and removes them when the
+# last Pooler goes away. Per the CNPG docs, "if you specify your own
+# secrets, the operator doesn't automatically integrate the pooler" —
+# so adding an authQuerySecret here silently transfers role creation,
+# the GRANT and the lookup function to whoever does it, and the failure
+# shows up as every NF unable to authenticate rather than as a manifest
+# error. Add one only together with that SQL.
+#
+# ── TWO THINGS THIS CHANGES ELSEWHERE, BOTH LOAD-BEARING ─────────────
+#
+# 1. PG_QUERY_EXEC_MODE=cache_describe on every pooled NF. pgx defaults
+#    to server-side PREPARED statements cached per connection. Under
+#    transaction pooling the next transaction lands on a different
+#    backend that has never seen that name, so the driver fails with
+#    "prepared statement does not exist" — and only under load, because
+#    only under load does the pooler start reusing backends. See
+#    platform/db/execmode.go.
+#
+# 2. PG_MIGRATE_DSN pointing DIRECT at postgres-ha-rw. golang-migrate
+#    guards a migration run with pg_advisory_lock, which is SESSION
+#    scoped and acquired outside any transaction. Through a transaction
+#    pool the lock lands on one backend and the following statements on
+#    another, so the mutual exclusion is simply absent — two pods can
+#    migrate the same database at once and NOTHING ERRORS. See
+#    platform/db/migratedsn.go.
+#
+# Both are set in the kustomization's env patches, not here, because
+# they belong to the NF Deployments.
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: postgres-pool
+  namespace: mmt-5gc
+spec:
+  cluster:
+    name: postgres-ha
+
+  # Read-write: the NFs write on the session path (SMF PDU state, UDR
+  # provisioning, NRF registration/heartbeat), so there is no read-only
+  # split worth having here.
+  type: rw
+
+  # Three replicas so the pooler is not the new single point of failure
+  # in front of an HA database. They are stateless and interchangeable;
+  # a client reconnects to whichever the Service picks.
+  instances: 3
+
+  pgbouncer:
+    # TRANSACTION is the only mode that multiplexes. `session` returns
+    # the backend at disconnect, which is what the NF pools already do
+    # for themselves and would collapse nothing.
+    poolMode: transaction
+
+    parameters:
+      # CLIENT side: cheap, so make it generous. This is the number the
+      # pod fleet consumes and it must exceed
+      # (pods x PG_MAX_CONNS) with room, or NF pods get connection
+      # refusals that look exactly like a database outage.
+      max_client_conn: "10000"
+
+      # SERVER side: this is the number Postgres actually pays for.
+      # 25 per database per user, across 3 pooler replicas, is 75 per
+      # database and 225 total against max_connections 400 — leaving
+      # headroom for the DIRECT connections that still exist:
+      # migrations, CNPG's own management, and operator psql.
+      default_pool_size: "25"
+      # Hard ceiling per database regardless of how many user/db pairs
+      # exist, so a new NF cannot quietly multiply the backend count.
+      max_db_connections: "80"
+      max_user_connections: "80"
+      # A few extra backends for the brief overlap when a burst arrives
+      # before an in-flight transaction commits. Without reserve, that
+      # overlap is a client-side wait rather than a server-side one.
+      reserve_pool_size: "5"
+      reserve_pool_timeout: "3"
+
+      # Prepared statements THROUGH the pooler. PgBouncer >= 1.21 can
+      # track them per client and re-prepare on whichever backend it
+      # hands over. This is a safety net, NOT the reason
+      # PG_QUERY_EXEC_MODE is set: cache_describe uses UNNAMED
+      # statements and needs nothing from this. Set so that a pod which
+      # has not had the env applied yet degrades to slow rather than to
+      # broken.
+      max_prepared_statements: "200"
+
+      # Recycle server connections so a long-lived backend cannot
+      # accumulate state or pin an old catalogue snapshot.
+      server_lifetime: "3600"
+      server_idle_timeout: "600"
+
+      # Do not let a client hold a server connection open across an
+      # idle transaction: at this fan-out one stuck NF would otherwise
+      # occupy a backend indefinitely and starve every other pod.
+      idle_transaction_timeout: "60"
+
+      # Queue rather than refuse when every backend is busy. The wait
+      # shows up in SHOW POOLS (cl_waiting) and in NF-side request
+      # latency; a refusal shows up as an error the NF must retry, and
+      # a retry storm is strictly worse than a queue.
+      query_wait_timeout: "30"
+
+      # PgBouncer is single-threaded per process; three replicas is the
+      # parallelism. Log connection churn, not every query.
+      log_connections: "0"
+      log_disconnections: "0"
+      log_pooler_errors: "1"
+      stats_period: "60"
+
+  template:
+    spec:
+      # Same placement contract as the database it fronts: the pooler
+      # belongs beside Postgres on the state pool, not on a control
+      # worker where it would add a network hop to every query.
+      nodeSelector:
+        mmt.io/pool: state
+      tolerations:
+        - { key: mmt.io/pool, operator: Equal, value: state, effect: NoSchedule }
+      # Spread across the three state nodes so losing one node loses
+      # one pooler replica, not all of them.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              cnpg.io/poolerName: postgres-pool
+      containers:
+        - name: pgbouncer
+          resources:
+            requests: { cpu: "500m", memory: 256Mi }
+            limits: { cpu: "2", memory: 512Mi }
+---
+# The pooler must survive a node drain with capacity to spare, for the
+# same reason the database does: everything behind it is unreachable
+# while it is down.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: postgres-pool
+  namespace: mmt-5gc
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      cnpg.io/poolerName: postgres-pool

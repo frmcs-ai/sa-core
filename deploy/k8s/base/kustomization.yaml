@@ -1,0 +1,63 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Single namespace for the entire 5GC.
+namespace: mmt-5gc
+
+resources:
+  - namespace.yaml
+  - logging-policy.yaml # shared non-secret logging contract
+  - substrate          # Postgres + Valkey + etcd
+  - otel-collector     # OTLP transport for traces/metrics (telemetry plane)
+  - log-agent          # node-local JSON stdout collection to OTLP
+  - nrf                # bring up first so others can self-register
+  - nssf
+  - udr
+  - udm
+  - udsf
+  # NOTE: n2lb (the SCTP N2 front door) is deliberately NOT here. N2
+  # needs no load balancer: inside an AMF set every replica is
+  # interchangeable, and across sets the gNB does the selecting.
+  # It survives as an opt-in interop shim at ../interop/n2lb — read
+  # that README before adding it back.
+  - ausf
+  - pcf                # SM policy + policy authorization — SMF + AF discover it
+  - chf                # converged charging — N40 producer, SMF consumes it
+  - upf                # user plane — DPDK dataplane, N4 peer of the SMF (Phase 6)
+  - smf                # PDU sessions — depends on UDSF + Postgres + PCF (+ UPF, Phase 6)
+  - af                 # application function — Npcf_PolicyAuthorization consumer of the PCF
+  - gmlc               # location gateway — Ngmlc_Location (stateless query)
+  - lmf                # location management — Nlmf_Location (stateless query)
+  - nwdaf              # analytics — Nnwdaf events subscription (UDSF) + analytics query
+  - smsf               # SMS-over-NAS — Nsmsf_SMService UE contexts (UDSF)
+  - tsctsf             # time-sensitive comms — Ntsctsf time-sync subscriptions (UDSF)
+  - tsnaf              # TSN AF — Npcf_PolicyAuthorization consumer for bridge QoS
+  - nsacf              # slice admission control — Nnsacf_NSAC per-slice counters (UDSF)
+  - adrf               # analytics data repository — AI-native data fabric (UDSF)
+  - dccf               # data collection coordination — AI-native data fabric (UDSF)
+  - mfaf               # messaging framework adaptor — AI-native data fabric (UDSF)
+  - naif               # 6G Network AI Function (forward-looking) — model registry + inference + closed loop
+  - amf                # depends on UDSF + AUSF + NRF + NSSF + SMF + etcd
+  - n3iwf              # non-3GPP access gateway — N2/SCTP peer of the AMF (Pattern A)
+
+commonLabels:
+  app.kubernetes.io/part-of: mmt-studio-core
+
+# Apply one logging policy to every NF workload. The optional Secret carries
+# LOG_PII_SALT and LOG_ADMIN_TOKEN; strict production overlays set
+# LOG_STRICT=true and therefore fail closed when those keys are absent.
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: "^(adrf|af|amf|ausf|chf|dccf|gmlc|lmf|mfaf|n3iwf|naif|nrf|nsacf|nssf|nwdaf|pcf|smf|smsf|tsctsf|tsnaf|udm|udr|udsf|upf)$"
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/envFrom/-
+        value:
+          configMapRef: { name: logging-policy }
+      - op: add
+        path: /spec/template/spec/containers/0/envFrom/-
+        value:
+          secretRef: { name: logging-secrets, optional: true }

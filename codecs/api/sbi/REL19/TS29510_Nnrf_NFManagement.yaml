@@ -1,0 +1,389 @@
+# Nnrf_NFManagement — NF profile registration / heartbeat / deregistration.
+#
+# Authoritative source (LOCAL): specs/3gpp/ts_129510v190600p.pdf
+# Surface: TS 29.510 §5.2 (operations) + §6.1 (data model).
+# Scope: register / heartbeat / deregister / get / list, plus the
+# NFStatusSubscribe / Unsubscribe subscription collection (§5.2.2.5).
+# The NFStatusNotify callback body (NotificationData) is defined
+# server-side — the SBI generator prunes schemas unreachable from a
+# served operation.
+#
+# Every operation and every schema field carries a "TS 29.510 §x.y" cite so
+# tools/speccheck can confirm the local PDF actually contains that clause.
+
+openapi: 3.0.3
+info:
+  title: Nnrf_NFManagement
+  version: "1.3.0-rel19"
+  description: |
+    NF Repository Function — NF Service Management (TS 29.510 §5.2).
+    Hand-curated from the local 3GPP PDF; intentionally narrowed to the
+    Phase-1 register/heartbeat/deregister/get path.
+  x-spec-source: specs/3gpp/ts_129510v190600p.pdf
+  x-spec-section: "TS 29.510 §5.2"
+
+servers:
+  - url: '{apiRoot}/nnrf-nfm/v1'
+    variables:
+      apiRoot:
+        default: https://example.com
+        description: TS 29.500 §5.2.4 — apiRoot.
+
+paths:
+
+  /nf-instances/{nfInstanceID}:
+    parameters:
+      - name: nfInstanceID
+        in: path
+        required: true
+        schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/NfInstanceId' }
+        description: Identity of the NF instance — TS 29.510 §6.1.6.2.2.
+
+    put:
+      operationId: RegisterNFInstance
+      summary: Register a new NF Instance
+      description: |
+        TS 29.510 §5.2.2.2.2 (NFRegister). Creates / replaces the NFProfile
+        of an NF instance in the NRF. Returns 201 Created on first
+        registration, 200 OK on full update.
+      tags: [NFInstanceIDDocument]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NFProfile' }
+      responses:
+        "201":
+          description: Created — NFProfile recorded (TS 29.510 §5.2.2.2.2).
+          headers:
+            Location:
+              schema: { type: string, format: uri }
+              description: Resource URI of the new NFProfile.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NFProfile' }
+        "200":
+          description: OK — NFProfile fully replaced (TS 29.510 §5.2.2.2.2).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NFProfile' }
+        default:
+          $ref: '#/components/responses/Problem'
+
+    patch:
+      operationId: UpdateNFInstance
+      summary: Update an NFProfile (partial / heartbeat)
+      description: |
+        TS 29.510 §5.2.2.3.2 (NFUpdate). Used for periodic heartbeat
+        (every nfProfile.heartBeatTimer seconds, TS 29.510 §5.2.2.3.2)
+        and for partial NFProfile updates via JSON Patch (RFC 6902).
+      tags: [NFInstanceIDDocument]
+      requestBody:
+        required: true
+        content:
+          application/json-patch+json:
+            schema:
+              type: array
+              items: { $ref: '#/components/schemas/PatchItem' }
+              minItems: 1
+      responses:
+        "200":
+          description: OK — patch applied (TS 29.510 §5.2.2.3.2).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NFProfile' }
+        "204":
+          description: OK, no body (TS 29.510 §5.2.2.3.2).
+        default:
+          $ref: '#/components/responses/Problem'
+
+    delete:
+      operationId: DeregisterNFInstance
+      summary: Deregister an NF Instance
+      description: |
+        TS 29.510 §5.2.2.4.2 (NFDeregister). Called from the NF's preStop
+        hook. The NRF removes the profile and notifies subscribed peers.
+      tags: [NFInstanceIDDocument]
+      responses:
+        "204":
+          description: NF deregistered (TS 29.510 §5.2.2.4.2).
+        default:
+          $ref: '#/components/responses/Problem'
+
+    get:
+      operationId: GetNFInstance
+      summary: Read an NFProfile
+      description: TS 29.510 §5.2.2.5.2.
+      tags: [NFInstanceIDDocument]
+      responses:
+        "200":
+          description: NFProfile (TS 29.510 §5.2.2.5.2).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NFProfile' }
+        "404":
+          description: Unknown NF instance.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /nf-instances:
+    get:
+      operationId: GetNFInstances
+      summary: List NFProfiles known to this NRF
+      description: TS 29.510 §5.2.2.6.2 (NFListRetrieval).
+      tags: [NFInstancesStore]
+      parameters:
+        - name: nf-type
+          in: query
+          schema: { $ref: '#/components/schemas/NFType' }
+          description: Filter by NF type (TS 29.510 §6.1.6.3.3).
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 1000 }
+      responses:
+        "200":
+          description: Array of resource URIs (TS 29.510 §5.2.2.6.2).
+          content:
+            application/3gppHal+json:
+              schema:
+                type: object
+                properties:
+                  _links:
+                    type: object
+                    additionalProperties:
+                      type: object
+                      properties:
+                        href: { type: string, format: uri }
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /subscriptions:
+    post:
+      operationId: CreateSubscription
+      summary: Create a subscription to NF status changes
+      description: |
+        TS 29.510 §5.2.2.5.2 (NFStatusSubscribe). A consumer subscribes
+        to be notified when NF instances register, deregister, or change
+        profile. Returns 201 with the stored SubscriptionData (carrying
+        the NRF-assigned subscriptionId).
+      tags: [SubscriptionsCollection]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SubscriptionData' }
+      responses:
+        "201":
+          description: Subscription created (TS 29.510 §5.2.2.5.2).
+          headers:
+            Location:
+              schema: { type: string, format: uri }
+              description: Resource URI of the created subscription.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SubscriptionData' }
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /subscriptions/{subscriptionID}:
+    parameters:
+      - name: subscriptionID
+        in: path
+        required: true
+        schema: { type: string }
+        description: NRF-assigned subscription identifier — TS 29.510 §5.2.2.5.
+    delete:
+      operationId: RemoveSubscription
+      summary: Remove an NF-status subscription
+      description: TS 29.510 §5.2.2.5.4 (NFStatusUnsubscribe).
+      tags: [SubscriptionsCollection]
+      responses:
+        "204":
+          description: Subscription removed (TS 29.510 §5.2.2.5.4).
+        default:
+          $ref: '#/components/responses/Problem'
+
+components:
+
+  responses:
+    Problem:
+      description: SBI error per TS 29.500 §5.2.7.
+      content:
+        application/problem+json:
+          schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+  schemas:
+
+    # ----- TS 29.510 §6.1.6.2 — subscriptions -------------------------------
+
+    SubscriptionData:
+      # TS 29.510 §6.1.6.2.16 (Table 6.1.6.2.16-1). Narrowed to the
+      # nfType-scoped subscription the Phase-1 consumers use.
+      type: object
+      required: [nfStatusNotificationUri]
+      properties:
+        nfStatusNotificationUri:
+          type: string
+          format: uri
+          description: Callback the NRF POSTs NotificationData to.
+        reqNfType: { $ref: '#/components/schemas/NFType' }
+        reqNfInstanceId:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/NfInstanceId'
+        subscriptionId:
+          type: string
+          description: NRF-assigned; present in the response.
+        validityTime:
+          type: string
+          format: date-time
+
+    # ----- TS 29.510 §6.1.6.2 — NFProfile -----------------------------------
+
+    NFProfile:
+      # TS 29.510 §6.1.6.2.2 (Table 6.1.6.2.2-1).
+      type: object
+      required: [nfInstanceId, nfType, nfStatus]
+      properties:
+        nfInstanceId:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/NfInstanceId'
+        nfType:
+          $ref: '#/components/schemas/NFType'
+        nfStatus:
+          $ref: '#/components/schemas/NFStatus'
+        heartBeatTimer:
+          type: integer
+          minimum: 1
+          description: |
+            Heartbeat period in seconds. TS 29.510 §6.1.6.2.2 — the NF MUST
+            send NFUpdate within this interval or the NRF will set the
+            profile to SUSPENDED then DEREGISTERED.
+        plmnList:
+          type: array
+          items: { $ref: 'TS29571_CommonData.yaml#/components/schemas/PlmnId' }
+          minItems: 1
+          description: Serving PLMNs, TS 29.510 §6.1.6.2.2.
+        sNssais:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/SnssaiList'
+        nsiList:
+          type: array
+          items: { type: string }
+          description: NSI list, TS 29.510 §6.1.6.2.2.
+        fqdn:
+          type: string
+          description: TS 29.510 §6.1.6.2.2 — FQDN for SBI.
+        ipv4Addresses:
+          type: array
+          items: { type: string, format: ipv4 }
+        ipv6Addresses:
+          type: array
+          items: { type: string, format: ipv6 }
+        capacity:
+          type: integer
+          minimum: 0
+          maximum: 65535
+          description: |
+            Static load value, TS 29.510 §6.1.6.2.2. Used by NF Discovery
+            for weighted selection (higher = more preferred).
+        load:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Dynamic load %, TS 29.510 §6.1.6.2.2.
+        priority:
+          type: integer
+          minimum: 0
+          maximum: 65535
+        nfServices:
+          type: array
+          items: { $ref: '#/components/schemas/NFService' }
+          description: NF Service set, TS 29.510 §6.1.6.2.3.
+        customInfo:
+          type: object
+          additionalProperties: true
+
+    NFService:
+      # TS 29.510 §6.1.6.2.3 (Table 6.1.6.2.3-1).
+      type: object
+      required: [serviceInstanceId, serviceName, versions, scheme, nfServiceStatus]
+      properties:
+        serviceInstanceId: { type: string }
+        serviceName:       { $ref: '#/components/schemas/ServiceName' }
+        versions:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/NFServiceVersion' }
+        scheme:            { $ref: '#/components/schemas/UriScheme' }
+        nfServiceStatus:   { $ref: '#/components/schemas/NFServiceStatus' }
+        fqdn:              { type: string }
+        ipEndPoints:
+          type: array
+          items: { $ref: '#/components/schemas/IpEndPoint' }
+        apiPrefix:         { type: string }
+
+    NFServiceVersion:
+      # TS 29.510 §6.1.6.2.3 — versioning of the SBI service.
+      type: object
+      required: [apiVersionInUri, apiFullVersion]
+      properties:
+        apiVersionInUri: { type: string, example: v1 }
+        apiFullVersion:  { type: string, example: 1.3.0 }
+        expiry:          { type: string, format: date-time }
+
+    IpEndPoint:
+      # TS 29.510 §6.1.6.2.3.
+      type: object
+      properties:
+        ipv4Address: { type: string, format: ipv4 }
+        ipv6Address: { type: string, format: ipv6 }
+        transport:   { $ref: '#/components/schemas/TransportProtocol' }
+        port:        { type: integer, minimum: 0, maximum: 65535 }
+
+    # ----- enums -------------------------------------------------------------
+
+    NFType:
+      # TS 29.510 §6.1.6.3.3 — Table 6.1.6.3.3-1. Subset listed; the spec
+      # also defines NEF, AF, SCP, SEPP, NSACF, etc. — Phase 2/3 add those.
+      type: string
+      enum: [NRF, UDM, UDR, AUSF, AMF, SMF, PCF, NSSF, CHF, SMSF, NWDAF, AF, LMF, GMLC, N3IWF, UPF]
+
+    NFStatus:
+      # TS 29.510 §6.1.6.3.4.
+      type: string
+      enum: [REGISTERED, SUSPENDED, UNDISCOVERABLE]
+
+    NFServiceStatus:
+      type: string
+      enum: [REGISTERED, SUSPENDED, UNDISCOVERABLE]
+
+    ServiceName:
+      # TS 29.510 §6.1.6.3.11 — only Phase-1 service names listed.
+      type: string
+      enum:
+        - nnrf-nfm
+        - nnrf-disc
+        - nnrf-oauth2
+        - nudm-sdm
+        - nudm-ueau
+        - nudm-uecm
+        - nudr-dr
+        - nausf-auth
+
+    UriScheme:
+      type: string
+      enum: [http, https]
+
+    TransportProtocol:
+      type: string
+      enum: [TCP]
+
+    PatchItem:
+      # RFC 6902 — JSON Patch operation; cited from TS 29.500 §5.2.7.4.
+      type: object
+      required: [op, path]
+      properties:
+        op:    { type: string, enum: [add, remove, replace, move, copy, test] }
+        path:  { type: string }
+        value: {}
+        from:  { type: string }

@@ -1,0 +1,84 @@
+# UPF image — the one NF that is NOT the static-distroless shape.
+#
+# The UPF's data plane is C/DPDK (cgo → libupf_dp.so → DPDK), so it
+# needs CGO_ENABLED=1, the DPDK runtime shared libraries + PMD
+# drivers at run time, and hugepages + NET_ADMIN on the pod. The
+# other 8 NFs share deploy/docker/Dockerfile (static, distroless);
+# this one is bespoke.
+#
+# Build layout invariant: upf.go resolves the DPDK driver directory
+# relative to the binary as <bindir>/libs/dpdk-25.11/build/drivers.
+# The runtime stage reproduces that layout under /app.
+#
+# Usage:
+#   docker build -f deploy/docker/Dockerfile.upf -t mmtsc/upf:latest .
+
+ARG GO_VERSION=1.25
+ARG GO_IMAGE=golang:${GO_VERSION}-bookworm
+ARG UPF_RUNTIME_IMAGE=debian:bookworm-slim
+
+# ── Stage 1: build DPDK (minimal driver set) ────────────────────────
+FROM ${GO_IMAGE} AS dpdk
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        meson ninja-build python3-pyelftools libnuma-dev pkg-config \
+        build-essential ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src/libs/dpdk-25.11
+COPY libs/dpdk-25.11/ ./
+# Windows working trees can carry CRLF script shebangs. Normalize this
+# container-local source copy; never rewrite the operator's working tree.
+RUN find . -type f \( -name '*.sh' -o -name '*.py' \) -exec sed -i 's/\r$//' {} +
+# A build/ dir carried in from the context has a stale build.ninja that
+# meson tries to regenerate against a non-existent path — wipe it first.
+RUN rm -rf build
+RUN meson setup build \
+        -Dplatform=generic -Dcpu_instruction_set=generic \
+        -Dmax_numa_nodes=1 -Ddisable_drivers='*' \
+        -Denable_drivers='net/tap,net/af_packet,net/ena,net/ring,mempool/ring' \
+        -Dtests=false -Dexamples='' \
+    && ninja -C build
+
+# ── Stage 2: build the UPF (dataplane .so + cgo Go binary) ──────────
+FROM ${GO_IMAGE} AS builder
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libnuma-dev pkg-config build-essential \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY . .
+# A stale libs/dpdk-25.11/build from the build context would shadow the
+# fresh tree copied from stage 1 (and its build.ninja points at a path
+# that does not exist in the image → meson regenerate fails). Drop it.
+RUN rm -rf libs/dpdk-25.11/build
+# Bring in the DPDK build tree produced in stage 1.
+COPY --from=dpdk /src/libs/dpdk-25.11/build ./libs/dpdk-25.11/build
+# libupf_dp.so. UPF_FAST_PATH=1 selects the DPDK PMD I/O
+# (upf_pkt_io_dpdk.c) instead of the socket/TUN default — REQUIRED for
+# real-NIC / pmd mode; the two I/O backends are a compile-time choice
+# (Makefile IO_SRC), so a socket-built image cannot run pmd.
+ARG UPF_FAST_PATH=
+RUN make -B -C nf/upf/dataplane ${UPF_FAST_PATH:+FAST_PATH=1}
+# The Go binary (cgo). PKG_CONFIG_PATH points at the DPDK build.
+ENV CGO_ENABLED=1 \
+    PKG_CONFIG_PATH=/src/libs/dpdk-25.11/build/meson-private
+RUN go build -trimpath -o /out/upf ./cmd/upf
+
+# ── Stage 3: runtime ────────────────────────────────────────────────
+# Debian slim (not distroless): the UPF needs iproute2 for N6 TUN
+# setup and the DPDK runtime libs. Runs as root — it manages network
+# interfaces and hugepages (NET_ADMIN + IPC_LOCK on the pod).
+FROM ${UPF_RUNTIME_IMAGE} AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libnuma1 iproute2 iptables ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+# Binary + dataplane .so + DPDK runtime libs + PMD drivers, in the
+# binary-relative layout upf.go expects.
+COPY --from=builder /out/upf /app/upf
+COPY --from=builder /src/nf/upf/dataplane/libupf_dp.so /app/nf/upf/dataplane/libupf_dp.so
+COPY --from=dpdk    /src/libs/dpdk-25.11/build/lib      /app/libs/dpdk-25.11/build/lib
+COPY --from=dpdk    /src/libs/dpdk-25.11/build/drivers  /app/libs/dpdk-25.11/build/drivers
+# The .so's rpath is $ORIGIN-relative to the dataplane dir; also set
+# LD_LIBRARY_PATH belt-and-suspenders for the DPDK libs.
+ENV LD_LIBRARY_PATH=/app/libs/dpdk-25.11/build/lib:/app/nf/upf/dataplane
+EXPOSE 8805/udp 8081/tcp
+ENTRYPOINT ["/app/upf"]

@@ -1,0 +1,202 @@
+# Copyright (c) 2026 MakeMyTechnology. All rights reserved.
+#
+# ha-multinode-prod — the Anuket "basic" profile for every control NF:
+# Guaranteed QoS with an INTEGER CPU count, which is what makes the
+# kubelet's static CPU manager hand the pod an exclusive cpuset. See
+# README.md for the CPU budget and why the control nodes are sized from
+# it rather than the other way round.
+#
+# Layered on ha-multinode, so the pool selector, hard topology spread,
+# AMF one-per-node rule, descheduler, UPF pinning, HA state tier and
+# the memory posture all still apply — this overlay changes ONLY the
+# resource contract of the control NFs.
+#
+# GENERATED SHAPE, HAND-MAINTAINED: every NF gets requests == limits.
+# A single stray milli-CPU anywhere below silently demotes that pod to
+# Burstable, which means NOT PINNED and no error from anything —
+# `run.sh posture` exists to catch exactly that.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../ha-multinode
+
+patches:
+  # ── Hot path: 4 vCPU. AMF terminates N2/NAS, SMF runs the
+  # CreateSMContext chain, UDSF is the UE-context store every
+  # registration writes through. These three are what a call-setup
+  # benchmark actually loads.
+  # amf: hot path
+  - target: { kind: Deployment, name: amf }
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: amf }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: amf
+                resources:
+                  requests: { cpu: "4", memory: 2Gi }
+                  limits:   { cpu: "4", memory: 2Gi }
+  # smf: hot path
+  - target: { kind: Deployment, name: smf }
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: smf }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: smf
+                resources:
+                  requests: { cpu: "4", memory: 2Gi }
+                  limits:   { cpu: "4", memory: 2Gi }
+  # udsf: hot path
+  - target: { kind: Deployment, name: udsf }
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: udsf }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: udsf
+                resources:
+                  requests: { cpu: "4", memory: 2Gi }
+                  limits:   { cpu: "4", memory: 2Gi }
+
+  # ── Supporting NFs: 2 vCPU. Still Guaranteed, therefore still
+  # exclusively pinned — determinism is the point, not headroom.
+  # Raise a size only when that NF's /saturation says it binds:
+  # a measured change, never a guess.
+  # udm: supporting
+  - target: { kind: Deployment, name: udm }
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: udm }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: udm
+                resources:
+                  requests: { cpu: "2", memory: 1Gi }
+                  limits:   { cpu: "2", memory: 1Gi }
+  # udr: supporting
+  - target: { kind: Deployment, name: udr }
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: udr }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: udr
+                resources:
+                  requests: { cpu: "2", memory: 1Gi }
+                  limits:   { cpu: "2", memory: 1Gi }
+  # ausf: supporting
+  - target: { kind: Deployment, name: ausf }
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: ausf }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: ausf
+                resources:
+                  requests: { cpu: "2", memory: 1Gi }
+                  limits:   { cpu: "2", memory: 1Gi }
+  # pcf: supporting
+  - target: { kind: Deployment, name: pcf }
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: pcf }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: pcf
+                resources:
+                  requests: { cpu: "2", memory: 1Gi }
+                  limits:   { cpu: "2", memory: 1Gi }
+  # nrf: supporting
+  - target: { kind: Deployment, name: nrf }
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: nrf }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: nrf
+                resources:
+                  requests: { cpu: "2", memory: 1Gi }
+                  limits:   { cpu: "2", memory: 1Gi }
+  # nssf: supporting
+  - target: { kind: Deployment, name: nssf }
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: nssf }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: nssf
+                resources:
+                  requests: { cpu: "2", memory: 512Mi }
+                  limits:   { cpu: "2", memory: 512Mi }
+  # chf: supporting
+  - target: { kind: Deployment, name: chf }
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: chf }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: chf
+                resources:
+                  requests: { cpu: "2", memory: 1Gi }
+                  limits:   { cpu: "2", memory: 1Gi }
+
+  # ── NRF heart-beat supervision ON ──────────────────────────────────
+  # Without ETCD_ENDPOINTS the NRF logs
+  #   "heart-beat supervision disabled — stale NF profiles will not be
+  #    SUSPENDED"
+  # and never notices a dead NF. On the 2026-08-16 rig that ran
+  # alongside upf-b's own "nrfreg: heartbeat failed": a UPF whose
+  # heartbeats were failing stayed discoverable, so the SMF could select
+  # an anchor that no longer existed — exactly the failure the Phase-2
+  # UPF fleet exists to survive. Same etcd the AMF set already uses for
+  # its GUAMI pointers.
+  - target: { kind: ConfigMap, name: nrf-config }
+    patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata: { name: nrf-config }
+      data:
+        ETCD_ENDPOINTS: "etcd.mmt-5gc.svc.cluster.local:2379"
+
+  # ── GOMEMLIMIT is no longer set here ───────────────────────────
+  # It used to be patched per NF alongside the resource block above —
+  # two lists in one file that had to be kept in step BY HAND, and the
+  # CHF was already missed once. platform/runtimelimits now derives it
+  # from the cgroup at startup, so the invariant cannot drift: there is
+  # nothing left to keep in step. An explicit GOMEMLIMIT in the
+  # environment still wins, which is how the UPF keeps its own — its
+  # memory lives in hugepages and mbuf pools the Go heap never sees, so
+  # a cgroup-derived Go limit is the wrong model there.
+

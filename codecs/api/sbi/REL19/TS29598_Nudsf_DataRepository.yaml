@@ -1,0 +1,259 @@
+# Nudsf_DataRepository — Unstructured Data Storage service (record CRUD).
+#
+# LOCAL spec: specs/3gpp/ts_129598v190500p.pdf §5.2.2.{2,3,5} (operations)
+# + §6.1.3.3 (Resource: Record) + §6.1.6.2.{3,4,5,7} (data model).
+#
+# Phase-1 scope: just the three record-level operations needed for NFs
+# to externalise UE/session context — Create/Update via PUT, Query via
+# GET, Delete via DELETE.
+#
+#   PUT     /{realmId}/{storageId}/records/{recordId}     (TS 29.598 §5.2.2.3)
+#   GET     /{realmId}/{storageId}/records/{recordId}     (TS 29.598 §5.2.2.2)
+#   DELETE  /{realmId}/{storageId}/records/{recordId}     (TS 29.598 §5.2.2.5)
+#
+# Out of scope (Phase 2+):
+#   - Block-level resources           (TS 29.598 §6.1.3.5)
+#   - RecordCollection search by tags (TS 29.598 §6.1.3.2)
+#   - Subscriptions / notifications   (TS 29.598 §5.2.2.7 / §6.1.3.7)
+#   - PATCH (record patch operation)  (TS 29.598 §6.1.3.3.3.4)
+#   - Meta-schema resources           (TS 29.598 §6.1.3.6)
+#   - multipart/related encoding      (TS 29.598 §6.1.2 / §6.1.2.2)
+#
+# Curation choices vs the upstream spec:
+#   - The spec's `Block.value` is "Any Type"; this curation declares it
+#     as base64-encoded bytes (string/format:byte) so NFs can serialise
+#     arbitrary context blobs without per-NF schema agility.
+#   - Only application/json content negotiation is exposed; the spec's
+#     multipart/related path lands when block-level ops come online.
+
+openapi: 3.0.3
+info:
+  title: Nudsf_DataRepository
+  version: "1.0.0-rel19"
+  description: |
+    Nudsf data-repository service — record CRUD against {realm,storage}.
+    Backed by Valkey internally; NFs see only this HTTP surface.
+  x-spec-source: specs/3gpp/ts_129598v190500p.pdf
+  x-spec-section: "TS 29.598 §5.2.2 + §6.1.3.3"
+
+servers:
+  - url: '{apiRoot}/nudsf-dr/v1'
+    variables:
+      apiRoot:
+        default: https://example.com
+        description: |
+          {apiRoot} per TS 29.501 §4.4.1 — UDSF NF deployment URL.
+
+paths:
+
+  /oam/service-identity:
+    get:
+      operationId: GetServiceIdentity
+      summary: Identify the MMT UDSF product endpoint before fixture readback
+      description: |
+        MMT product OAM extension, not a 3GPP TS 29.598 operation. A fixture
+        client must positively identify this service before interpreting a
+        RECORD_NOT_FOUND response as absence of persisted subscriber state.
+      x-mmt-product-extension: true
+      responses:
+        "200":
+          description: Fixed service identity and readback capabilities.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UDSFServiceIdentity' }
+
+  /{realmId}/{storageId}/records/{recordId}:
+    parameters:
+      - name: realmId
+        in: path
+        required: true
+        schema: { type: string, minLength: 1 }
+        description: |
+          Realm Id. TS 29.598 §6.1.3.3.2 Table 6.1.3.3.2-1.
+      - name: storageId
+        in: path
+        required: true
+        schema: { type: string, minLength: 1 }
+        description: |
+          Storage Id within the realm. TS 29.598 §6.1.3.3.2.
+      - name: recordId
+        in: path
+        required: true
+        schema: { type: string, minLength: 1 }
+        description: |
+          Record Id within the storage. TS 29.598 §6.1.3.3.2.
+
+    get:
+      operationId: GetRecord
+      summary: Query a record
+      description: |
+        Returns the stored record. TS 29.598 §5.2.2.2 (Query) +
+        §6.1.3.3.3.1 (GET). Returns 404 with ProblemDetails.cause =
+        RECORD_NOT_FOUND (or REALM_NOT_FOUND / STORAGE_NOT_FOUND) when
+        the record does not exist.
+      tags: [Records]
+      responses:
+        "200":
+          description: Record retrieved (TS 29.598 §6.1.3.3.3.1 Table 6.1.3.3.3.1-3).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordBody' }
+        "404":
+          description: Realm/storage/record not found (TS 29.598 §6.1.3.3.3.1).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        default:
+          description: SBI error (TS 29.500 §5.2.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+    put:
+      operationId: CreateOrUpdateRecord
+      summary: Create or update a record
+      description: |
+        Stores the record at (realmId, storageId, recordId). TS 29.598
+        §5.2.2.3 (Create) + §5.2.2.4 (Update) + §6.1.3.3.3.2 (PUT).
+        Returns 201 Created on first write, 204 No Content on overwrite.
+      tags: [Records]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecordBody' }
+      responses:
+        "201":
+          description: Record created (TS 29.598 §6.1.3.3.3.2 Table 6.1.3.3.3.2-3).
+          headers:
+            Location:
+              schema: { type: string, format: uri }
+        "204":
+          description: Record updated (TS 29.598 §6.1.3.3.3.2).
+        "400":
+          description: Bad request — schema validation, malformed Block.value, etc.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        default:
+          description: SBI error (TS 29.500 §5.2.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+    delete:
+      operationId: DeleteRecord
+      summary: Delete a record
+      description: |
+        Removes the record. TS 29.598 §5.2.2.5 (Delete) +
+        §6.1.3.3.3.3 (DELETE). Treats absence as success — the caller's
+        intent is "this record should not exist," which either branch
+        satisfies.
+      tags: [Records]
+      responses:
+        "204":
+          description: Record deleted (TS 29.598 §6.1.3.3.3.3).
+        "404":
+          description: |
+            Record not found — returned for explicitness so clients can
+            distinguish "removed by me" from "already absent." Stateless
+            NFs treat this as success.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        default:
+          description: SBI error (TS 29.500 §5.2.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+components:
+
+  schemas:
+    UDSFServiceIdentity:
+      description: MMT product OAM contract; not a 3GPP data type.
+      type: object
+      additionalProperties: false
+      required: [contract, service, api, capabilities]
+      properties:
+        contract: { type: string, enum: [mmt.udsf.identity.v1] }
+        service: { type: string, enum: [mmt-udsf] }
+        api: { type: string, enum: [nudsf-dr/v1] }
+        capabilities:
+          type: array
+          minItems: 2
+          maxItems: 2
+          uniqueItems: true
+          items: { type: string, enum: [record-read, fixture-context-readback] }
+
+
+    RecordBody:
+      # TS 29.598 §6.1.6.2.4 (Table 6.1.6.2.4-1).
+      type: object
+      required: [record]
+      properties:
+        record:
+          $ref: '#/components/schemas/Record'
+
+    Record:
+      # TS 29.598 §6.1.6.2.5 (Table 6.1.6.2.5-1).
+      type: object
+      required: [meta]
+      properties:
+        meta:
+          $ref: '#/components/schemas/RecordMeta'
+        blocks:
+          type: array
+          items: { $ref: '#/components/schemas/Block' }
+          minItems: 1
+          description: |
+            One or more Blocks composing the record's payload. Phase-1
+            NFs typically supply exactly one Block carrying the full
+            serialised context.
+
+    RecordMeta:
+      # TS 29.598 §6.1.6.2.3 (Table 6.1.6.2.3-1) — all attributes
+      # optional in this curation. The full spec also defines
+      # callbackReference + schemaId; those land with the subscription
+      # surface in Phase 2.
+      type: object
+      properties:
+        tags:
+          type: object
+          additionalProperties:
+            type: array
+            items: { type: string }
+          description: |
+            Tag name → list of string values, used by the
+            RecordCollection search resource (Phase 2). Stored
+            verbatim by Phase 1 — search is not yet implemented.
+        ttl:
+          type: string
+          format: date-time
+          description: |
+            TS 29.598 §6.1.6.2.3 — record expiry. The UDSF MAY auto-
+            delete on expiry; Phase 1 stores but does not enforce.
+        schemaId:
+          type: string
+          description: |
+            TS 29.598 §6.1.6.3.2 — MetaSchema id. Phase 1: opaque.
+
+    Block:
+      # TS 29.598 §6.1.6.2.7 — Block.value is "Any Type" in the full
+      # spec. Phase 1 narrows it to base64 bytes so NFs can carry an
+      # opaque serialised context without negotiating a per-NF schema.
+      type: object
+      required: [value]
+      properties:
+        value:
+          type: string
+          format: byte
+          description: |
+            Base64-encoded opaque payload. Phase 2 will widen this to
+            the full Any Type once block-level CRUD lands.
+        contentType:
+          type: string
+          description: |
+            Phase-1 hint to the NF on the in-Block media type
+            (TS 29.598 §6.1.2.2 Content-Id mapping in multipart/related
+            form). Treated as advisory.

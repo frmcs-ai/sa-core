@@ -1,0 +1,72 @@
+/* Copyright (c) 2026 MakeMyTechnology. All rights reserved. */
+
+:root { --app-nav: #12233b; --app-accent: #0d6efd; }
+body { overflow: hidden; }
+
+.app-navbar { background: var(--app-nav); box-shadow: 0 1px 6px rgba(0,0,0,.25); }
+.app-shell { height: calc(100vh - 56px); }
+
+.app-sidebar { height: 100%; display: flex; flex-direction: column; background: var(--bs-body-bg); }
+.sidebar-scroll { overflow-y: auto; flex: 1 1 auto; }
+.app-detail { height: 100%; overflow-y: auto; background: var(--bs-tertiary-bg); }
+
+/* Group headers in the sidebar */
+.grp-hdr {
+  font-size: .68rem; text-transform: uppercase; letter-spacing: .06em;
+  font-weight: 700; color: var(--bs-secondary-color);
+  padding: .55rem .85rem .2rem; margin: 0;
+}
+
+/* Block list items */
+.blk {
+  display: flex; align-items: center; gap: .55rem;
+  padding: .5rem .85rem; cursor: pointer; border: 0;
+  border-left: 3px solid transparent; width: 100%; text-align: left;
+  background: transparent; color: var(--bs-body-color);
+}
+.blk:hover { background: var(--bs-secondary-bg); }
+.blk.active { background: var(--bs-secondary-bg); border-left-color: var(--app-accent); }
+.blk .blk-id { font-weight: 600; }
+.blk .blk-full { font-size: .72rem; color: var(--bs-secondary-color); }
+.blk .flex-grow-1 { min-width: 0; }
+.blk .blk-full, .blk .blk-id { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Status dots */
+.dot { width: .62rem; height: .62rem; border-radius: 50%; flex: 0 0 auto; }
+.dot.up { background: #24a148; }
+.dot.degraded { background: #f1c21b; }
+.dot.down { background: #da1e28; }
+
+/* Detail header */
+.detail-hero { border-bottom: 1px solid var(--bs-border-color); }
+.detail-hero h3 { margin: 0; }
+.mono { font-family: var(--bs-font-monospace); font-size: .85rem; }
+
+/* KPI cards */
+.kpi-card { border: 1px solid var(--bs-border-color); border-radius: .6rem; padding: .8rem 1rem; height: 100%; }
+.kpi-card .kpi-val { font-size: 1.5rem; font-weight: 700; line-height: 1.1; }
+.kpi-card .kpi-name { font-size: .78rem; color: var(--bs-secondary-color); }
+.kpi-card .kpi-unit { font-size: .8rem; color: var(--bs-secondary-color); font-weight: 500; }
+
+/* Severity badges */
+.sev-critical { background: #da1e28 !important; }
+.sev-major { background: #ff832b !important; color:#000 !important; }
+.sev-minor { background: #f1c21b !important; color: #000 !important; }
+.sev-warning { background: #8d8d8d !important; }
+
+.alarm-cleared td { opacity: .5; text-decoration: line-through; }
+.badge-spec { font-weight: 500; }
+
+/* Live indicator */
+.live-dot { display: inline-block; width: .5rem; height: .5rem; border-radius: 50%;
+  background: #fff; box-shadow: 0 0 0 0 rgba(255,255,255,.7); animation: pulse 1.8s infinite; }
+@keyframes pulse {
+  0% { box-shadow: 0 0 0 0 rgba(255,255,255,.6); }
+  70% { box-shadow: 0 0 0 .35rem rgba(255,255,255,0); }
+  100% { box-shadow: 0 0 0 0 rgba(255,255,255,0); }
+}
+.spin { display: inline-block; animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.nav-tabs .nav-link { font-size: .9rem; }
+.table-sm td, .table-sm th { padding: .4rem .5rem; }
+.sample-note { font-size: .78rem; }

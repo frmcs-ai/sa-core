@@ -1,0 +1,232 @@
+# Nudm_SDM — Subscriber Data Management service (UDM-side).
+#
+# LOCAL spec: specs/3gpp/ts_129503v190600p.pdf §5.2 (operations) + §6.1
+# (data model). The Nudr repository (TS 29.505) mirrors these
+# subscription-data schemas in its own file rather than referencing
+# this one, to keep the generated packages acyclic.
+#
+# Scope: the Access and Mobility Subscription Data retrieval the AMF
+# needs at registration (TS 29.503 §5.2.2.2.3) — subscribed S-NSSAIs
+# and the subscribed UE-AMBR. SMF Session Management / SMF Selection /
+# Slice Selection retrievals (§5.2.2.2.4/.5/.2) are follow-ups.
+
+openapi: 3.0.3
+info:
+  title: Nudm_SDM
+  version: "1.2.0-rel19"
+  description: |
+    UDM Subscriber Data Management — serves subscription data to the
+    AMF (and, in follow-ups, SMF/NSSF). A stateless read-through to the
+    UDR (Nudr_DataRepository).
+  x-spec-source: specs/3gpp/ts_129503v190600p.pdf
+  x-spec-section: "TS 29.503 §5.2"
+
+servers:
+  - url: '{apiRoot}/nudm-sdm/v2'
+    variables:
+      apiRoot:
+        default: https://example.com
+
+paths:
+
+  /{supi}/am-data:
+    parameters:
+      - name: supi
+        in: path
+        required: true
+        schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Supi' }
+        description: SUPI per TS 23.003 §2.2A.
+    get:
+      operationId: GetAmData
+      summary: Retrieve Access and Mobility Subscription Data
+      description: |
+        TS 29.503 §5.2.2.2.3 (Access and Mobility Subscription Data
+        Retrieval). The AMF calls this during registration to obtain the
+        UE's subscribed S-NSSAIs (TS 23.501 §5.15.4) and subscribed
+        UE-AMBR. The UDM reads it from the UDR.
+      tags: [SubscriberDataManagement]
+      responses:
+        "200":
+          description: AccessAndMobilitySubscriptionData (TS 29.503 §5.2.2.2.3).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccessAndMobilitySubscriptionData' }
+        "404":
+          description: Unknown SUPI.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        default:
+          description: SBI error.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+  /{supi}/smf-select-data:
+    parameters:
+      - name: supi
+        in: path
+        required: true
+        schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Supi' }
+        description: SUPI per TS 23.003 §2.2A.
+    get:
+      operationId: GetSmfSelData
+      summary: Retrieve SMF Selection Subscription Data
+      description: |
+        TS 29.503 §5.2.2.2.4 (SMF Selection Subscription Data
+        Retrieval). The SMF (via the AMF) reads the per-S-NSSAI DNN
+        configurations — including the default DNN — during PDU Session
+        Establishment (TS 23.502 §4.3.2) when the UE omits a DNN. The
+        UDM reads it from the UDR.
+      tags: [SubscriberDataManagement]
+      responses:
+        "200":
+          description: SmfSelectionSubscriptionData (TS 29.503 §5.2.2.2.4).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SmfSelectionSubscriptionData' }
+        "404":
+          description: Unknown SUPI.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        default:
+          description: SBI error.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+  /{supi}/sm-data:
+    parameters:
+      - name: supi
+        in: path
+        required: true
+        schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Supi' }
+        description: SUPI per TS 23.003 §2.2A.
+    get:
+      operationId: GetSmData
+      summary: Retrieve Session Management Subscription Data
+      description: |
+        TS 29.503 §5.2.2.2.5 (Session Management Subscription Data
+        Retrieval). The SMF (via the AMF) reads the per-S-NSSAI, per-DNN
+        session configuration — PDU session types, SSC modes, and the
+        session-AMBR — at PDU Session Establishment (TS 23.502 §4.3.2).
+      tags: [SubscriberDataManagement]
+      responses:
+        "200":
+          description: Array of SessionManagementSubscriptionData (one per S-NSSAI).
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/SessionManagementSubscriptionData' }
+        "404":
+          description: Unknown SUPI.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        default:
+          description: SBI error.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+components:
+  schemas:
+
+    AccessAndMobilitySubscriptionData:
+      # TS 29.503 §6.1.6.2.4 (Table 6.1.6.2.4-1), narrowed to the
+      # attributes the AMF acts on at registration.
+      type: object
+      properties:
+        subscribedUeAmbr:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/Ambr'
+        nssai:
+          $ref: '#/components/schemas/Nssai'
+
+    Nssai:
+      # TS 29.503 §6.1.6.2.11 — the subscribed S-NSSAIs, split into the
+      # default set (used when the UE requests none) and the full set.
+      type: object
+      properties:
+        defaultSingleNssais:
+          type: array
+          items: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Snssai' }
+        singleNssais:
+          type: array
+          items: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Snssai' }
+
+    SmfSelectionSubscriptionData:
+      # TS 29.503 §6.1.6.2.6 — per-S-NSSAI DNN configuration the SMF
+      # selects on. Keyed by the S-NSSAI string ("sst" or "sst-sd").
+      type: object
+      properties:
+        subscribedSnssaiInfos:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/SnssaiInfo' }
+
+    SnssaiInfo:
+      # TS 29.503 §6.1.6.2.7 — the DNNs available for one S-NSSAI.
+      type: object
+      properties:
+        dnnInfos:
+          type: array
+          items: { $ref: '#/components/schemas/DnnInfo' }
+
+    DnnInfo:
+      # TS 29.503 §6.1.6.2.8 — a DNN + whether it is the slice default
+      # (TS 23.501 §5.6.1 defaultDnnIndicator).
+      type: object
+      required: [dnn]
+      properties:
+        dnn: { type: string }
+        defaultDnnIndicator: { type: boolean }
+
+    SessionManagementSubscriptionData:
+      # TS 29.503 §6.1.6.2.9 — the per-S-NSSAI session config the SMF
+      # acts on, keyed by DNN.
+      type: object
+      required: [singleNssai]
+      properties:
+        singleNssai:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/Snssai'
+        dnnConfigurations:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/DnnConfiguration' }
+
+    DnnConfiguration:
+      # TS 29.503 §6.1.6.2.10 — one DNN's PDU-session config.
+      type: object
+      required: [pduSessionTypes, sscModes]
+      properties:
+        pduSessionTypes: { $ref: '#/components/schemas/PduSessionTypes' }
+        sscModes: { $ref: '#/components/schemas/SscModes' }
+        sessionAmbr: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Ambr' }
+
+    PduSessionTypes:
+      # TS 29.571 §5.4.4.4 — default + allowed PDU session types.
+      type: object
+      required: [defaultSessionType]
+      properties:
+        defaultSessionType: { $ref: '#/components/schemas/PduSessionType' }
+        allowedSessionTypes:
+          type: array
+          items: { $ref: '#/components/schemas/PduSessionType' }
+
+    PduSessionType:
+      type: string
+      enum: [IPV4, IPV6, IPV4V6, UNSTRUCTURED, ETHERNET]
+
+    SscModes:
+      # TS 29.571 §5.4.4.5 — default + allowed SSC modes.
+      type: object
+      required: [defaultSscMode]
+      properties:
+        defaultSscMode: { $ref: '#/components/schemas/SscMode' }
+        allowedSscModes:
+          type: array
+          items: { $ref: '#/components/schemas/SscMode' }
+
+    SscMode:
+      type: string
+      enum: [SSC_MODE_1, SSC_MODE_2, SSC_MODE_3]

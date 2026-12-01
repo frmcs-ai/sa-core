@@ -1,0 +1,183 @@
+# Spec catalog — the single source of truth for the specs/3gpp/ layout.
+# Columns (TAB-separated):  TS-number   domain   LogicalName
+#
+# Drives: the directory a PDF lives in (specs/3gpp/<domain>/), the
+# logical-name suffix appended to its filename
+# (ts_<num>v<ver>p__<LogicalName>.pdf), the fetch tool's placement, and
+# specs/3gpp/INDEX.md. speccheck resolves files recursively by the
+# ts_<num>v prefix, so it is independent of this layout.
+#
+# One line per TS. Keep sorted within a domain block.
+
+# ── service-reqs (stage-1 service requirements, 22.xxx) ──────────────
+22.030	service-reqs	MMI-Procedures
+22.090	service-reqs	USSD-Requirements
+22.101	service-reqs	Service-Principles
+22.125	service-reqs	UAS-Requirements
+22.137	service-reqs	Ranging-Sidelink-Requirements
+22.186	service-reqs	V2X-Requirements
+22.261	service-reqs	5G-Service-Requirements
+22.278	service-reqs	ProSe-Requirements
+22.289	service-reqs	Rel19-Service-Requirements
+22.369	service-reqs	AmbientIoT-Requirements
+
+# ── architecture (5G system stage-2) ─────────────────────────────────
+23.501	architecture	5GS-Architecture
+23.502	architecture	5GS-Procedures
+23.503	architecture	Policy-Charging-Framework
+24.007	architecture	L3-Mobile-Radio-General
+24.008	architecture	L3-Core-Network-Protocols
+
+# ── edge (edge computing / EDGEAPP) ──────────────────────────────────
+23.548	edge	Edge-Computing-Enhancements
+23.558	edge	EDGEAPP-Architecture
+
+# ── access-mobility (AMF / NAS / AUSF) ───────────────────────────────
+24.301	access-mobility	NAS-5GS
+24.501	access-mobility	NAS-5GS-Protocol
+24.526	access-mobility	UE-Policy-URSP
+29.509	access-mobility	Nausf-UEAuthentication
+29.518	access-mobility	Namf-Communication
+
+# ── data-mgmt (UDM / UDR / UDSF / identifiers) ───────────────────────
+23.003	data-mgmt	Numbering-Addressing-Identification
+29.503	data-mgmt	Nudm
+29.504	data-mgmt	Nudr-DataAccess
+29.505	data-mgmt	Nudr-SubscriptionData
+29.598	data-mgmt	Nudsf-DataRepository
+31.102	data-mgmt	USIM-Application
+
+# ── session-userplane (SMF / PCF / UPF / PFCP / GTP / EPS) ────────────
+23.401	session-userplane	EPS-Architecture
+29.060	session-userplane	GTPv1-C
+29.244	session-userplane	PFCP-N4
+29.274	session-userplane	GTPv2-C
+29.281	session-userplane	GTP-U
+29.502	session-userplane	Nsmf-PDUSession
+29.512	session-userplane	Npcf-SMPolicyControl
+29.513	session-userplane	Npcf-PolicyAuthorization-General
+29.514	session-userplane	Npcf-PolicyAuthorization
+29.525	session-userplane	Npcf-UEPolicyControl
+
+# ── analytics-ai (NWDAF + data fabric) ───────────────────────────────
+23.288	analytics-ai	Analytics-Architecture
+29.520	analytics-ai	Nnwdaf
+29.552	analytics-ai	Nnwdaf-DataManagement
+29.574	analytics-ai	Ndccf-DataManagement
+29.575	analytics-ai	Nadrf-DataManagement
+29.576	analytics-ai	Nmfaf-DataManagement
+
+# ── slicing (NSSF / NSACF) ───────────────────────────────────────────
+29.531	slicing	Nnssf-NSSelection
+29.536	slicing	Nnsacf-NSAC
+
+# ── exposure (NEF / AF / SCEF / event exposure) ──────────────────────
+23.682	exposure	SCEF-NIDD-Architecture
+29.517	exposure	Naf-ServiceSpecific
+29.522	exposure	Nnef-EventExposure
+
+# ── positioning (LMF / GMLC / LCS / PRS) ─────────────────────────────
+23.273	positioning	5G-LCS-Architecture
+23.586	positioning	Ranging-Sidelink-Positioning
+29.515	positioning	Ngmlc-Location
+29.572	positioning	Nlmf-Location
+36.355	positioning	LPP-LTE
+37.355	positioning	LPP
+38.305	positioning	NG-RAN-Positioning
+38.455	positioning	NRPPa
+
+# ── ran (NG-RAN / NGAP / NR PHY / NTN) ───────────────────────────────
+36.413	ran	S1AP
+38.211	ran	NR-PHY-Channels
+38.300	ran	NR-Overall-Architecture
+38.331	ran	NR-RRC
+38.412	ran	NGAP-Transport
+38.413	ran	NGAP
+38.414	ran	NGAP-Data-Transport
+38.415	ran	PDU-Session-User-Plane
+38.821	ran	NTN-Solutions
+
+# ── security (auth / crypto / GBA) ───────────────────────────────────
+33.102	security	3G-Security-Architecture
+33.180	security	MC-Security
+33.203	security	IMS-Access-Security
+33.220	security	GBA
+33.402	security	Non-3GPP-Access-Security
+33.501	security	5G-Security-Architecture
+35.205	security	Milenage-General
+35.206	security	Milenage-Algorithm
+35.207	security	Milenage-TestData
+
+# ── sms (SMS over NAS) ───────────────────────────────────────────────
+23.038	sms	SMS-Alphabets
+23.040	sms	SMS-TPDU
+23.540	sms	SMS-Stage2
+24.011	sms	SMS-CP-RP
+29.540	sms	Nsmsf-SMService
+
+# ── ims-voice (IMS core + supplementary services) ────────────────────
+23.167	ims-voice	IMS-Emergency
+23.228	ims-voice	IMS-Architecture
+24.080	ims-voice	SS-Facility-Codec
+24.147	ims-voice	IMS-Conferencing
+24.229	ims-voice	IMS-SIP-SDP
+24.390	ims-voice	USSD-over-IMS
+24.604	ims-voice	SS-CallDiversion
+24.607	ims-voice	SS-OIP-OIR
+24.608	ims-voice	SS-TIP-TIR
+24.610	ims-voice	SS-CommunicationHold
+24.611	ims-voice	SS-ACR-CB
+24.615	ims-voice	SS-CommunicationWaiting
+24.629	ims-voice	SS-ExplicitCommTransfer
+29.002	ims-voice	MAP
+29.594	ims-voice	Nspaf-SecuredPacket
+
+# ── mission-critical (MC services + SEAL) ────────────────────────────
+23.280	mission-critical	MC-Common-Architecture
+23.281	mission-critical	MCVideo-Architecture
+23.282	mission-critical	MCData-Architecture
+23.379	mission-critical	MCPTT-Architecture
+23.434	mission-critical	SEAL-Architecture
+24.279	mission-critical	MC-Transmission-Control
+24.379	mission-critical	MCPTT-CallControl
+24.380	mission-critical	MCPTT-MediaPlane
+24.546	mission-critical	SEAL-ConfigMgmt
+24.547	mission-critical	SEAL-IdentityMgmt
+24.548	mission-critical	SEAL-GroupMgmt
+24.577	mission-critical	MC-Location
+
+# ── prose-v2x (ProSe / sidelink / V2X) ───────────────────────────────
+23.287	prose-v2x	V2X-Architecture
+23.304	prose-v2x	5G-ProSe-Architecture
+24.554	prose-v2x	5G-ProSe-NAS
+24.555	prose-v2x	5G-ProSe-PC5
+24.587	prose-v2x	V2X-NAS
+24.588	prose-v2x	V2X-PC5
+
+# ── iot-uav (IoT / UAV / reliable data) ──────────────────────────────
+23.256	iot-uav	UAS-Application-Architecture
+24.250	iot-uav	Reliable-Data-Service
+
+# ── interworking (non-3GPP access / TSC / TSN) ───────────────────────
+24.502	interworking	Non-3GPP-Access-NWu
+24.539	interworking	5GS-TSC-UP-NodeMgmt
+29.565	interworking	Ntsctsf-TimeSync
+
+# ── mbs-multicast (MBS) ──────────────────────────────────────────────
+23.247	mbs-multicast	5MBS-Architecture
+23.289	mbs-multicast	MBS-Architecture
+
+# ── management-charging (OAM / telemetry / charging) ─────────────────
+28.310	management-charging	Energy-Efficiency-Management
+28.532	management-charging	Management-Services
+28.552	management-charging	5G-Performance-Measurements
+28.554	management-charging	5G-E2E-KPIs
+32.291	management-charging	Nchf-ConvergedCharging
+
+# ── sbi-common (SBI framework + shared data + NRF) ───────────────────
+29.500	sbi-common	SBI-Framework
+29.501	sbi-common	SBI-Design-Conventions
+29.510	sbi-common	Nnrf-Management-Discovery
+29.519	sbi-common	Policy-Data-CommonTypes
+29.571	sbi-common	CommonData
+29.573	sbi-common	SEPP-N32-Interconnect

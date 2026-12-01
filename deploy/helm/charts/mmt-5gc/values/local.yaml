@@ -1,0 +1,4 @@
+# Local overlay — prod-like topology with the chart defaults (AMF x3, most
+# NFs x2, UPF/N3IWF x1). The same operator-provisioned PostgreSQL Secrets are
+# required as in every environment; local mode has no credential fallback.
+global: {}

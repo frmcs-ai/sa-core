@@ -1,0 +1,4 @@
+# cgo dataplane build artifacts — rebuilt by `make -C nf/upf/dataplane`.
+*.so
+*.o
+src/*.o

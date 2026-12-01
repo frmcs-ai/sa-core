@@ -1,0 +1,359 @@
+[
+  {
+    "name": "RegistrationRequest",
+    "family": "5gmm",
+    "epd": 126,
+    "msg_type": 65,
+    "hex": "7e004170000400000000"
+  },
+  {
+    "name": "RegistrationAccept",
+    "family": "5gmm",
+    "epd": 126,
+    "msg_type": 66,
+    "hex": "7e00420100"
+  },
+  {
+    "name": "RegistrationComplete",
+    "family": "5gmm",
+    "epd": 126,
+    "msg_type": 67,
+    "hex": "7e0043"
+  },
+  {
+    "name": "RegistrationReject",
+    "family": "5gmm",
+    "epd": 126,
+    "msg_type": 68,
+    "hex": "7e004416"
+  },
+  {
+    "name": "AuthenticationRequest",
+    "family": "5gmm",
+    "epd": 126,
+    "msg_type": 86,
+    "hex": "7e005607020000"
+  },
+  {
+    "name": "AuthenticationResponse",
+    "family": "5gmm",
+    "epd": 126,
+    "msg_type": 87,
+    "hex": "7e0057"
+  },
+  {
+    "name": "AuthenticationReject",
+    "family": "5gmm",
+    "epd": 126,
+    "msg_type": 88,
+    "hex": "7e0058"
+  },
+  {
+    "name": "AuthenticationFailure",
+    "family": "5gmm",
+    "epd": 126,
+    "msg_type": 89,
+    "hex": "7e005916"
+  },
+  {
+    "name": "IdentityRequest",
+    "family": "5gmm",
+    "epd": 126,
+    "msg_type": 91,
+    "hex": "7e005b01"
+  },
+  {
+    "name": "IdentityResponse",
+    "family": "5gmm",
+    "epd": 126,
+    "msg_type": 92,
+    "hex": "7e005c000100"
+  },
+  {
+    "name": "SecurityModeCommand",
+    "family": "5gmm",
+    "epd": 126,
+    "msg_type": 93,
+    "hex": "7e005d1100020000"
+  },
+  {
+    "name": "SecurityModeComplete",
+    "family": "5gmm",
+    "epd": 126,
+    "msg_type": 94,
+    "hex": "7e005e"
+  },
+  {
+    "name": "SecurityModeReject",
+    "family": "5gmm",
+    "epd": 126,
+    "msg_type": 95,
+    "hex": "7e005f18"
+  },
+  {
+    "name": "ServiceRequest",
+    "family": "5gmm",
+    "epd": 126,
+    "msg_type": 76,
+    "hex": "7e004c07000400000000"
+  },
+  {
+    "name": "ServiceAccept",
+    "family": "5gmm",
+    "epd": 126,
+    "msg_type": 78,
+    "hex": "7e004e"
+  },
+  {
+    "name": "ServiceReject",
+    "family": "5gmm",
+    "epd": 126,
+    "msg_type": 77,
+    "hex": "7e004d16"
+  },
+  {
+    "name": "FivegmmStatus",
+    "family": "5gmm",
+    "epd": 126,
+    "msg_type": 100,
+    "hex": "7e006418"
+  },
+  {
+    "name": "ULNASTransport",
+    "family": "5gmm",
+    "epd": 126,
+    "msg_type": 103,
+    "hex": "7e006701000100"
+  },
+  {
+    "name": "DLNASTransport",
+    "family": "5gmm",
+    "epd": 126,
+    "msg_type": 104,
+    "hex": "7e006801000100"
+  },
+  {
+    "name": "DeregistrationRequestUEOriginating",
+    "family": "5gmm",
+    "epd": 126,
+    "msg_type": 69,
+    "hex": "7e004571000400000000"
+  },
+  {
+    "name": "PDUSessionEstablishmentRequest",
+    "family": "5gsm",
+    "epd": 46,
+    "msg_type": 193,
+    "hex": "2e0000c10000"
+  },
+  {
+    "name": "PDUSessionEstablishmentAccept",
+    "family": "5gsm",
+    "epd": 46,
+    "msg_type": 194,
+    "hex": "2e0000c21100040000000006060001060001"
+  },
+  {
+    "name": "PDUSessionEstablishmentReject",
+    "family": "5gsm",
+    "epd": 46,
+    "msg_type": 195,
+    "hex": "2e0000c31a"
+  },
+  {
+    "name": "PDUSessionReleaseRequest",
+    "family": "5gsm",
+    "epd": 46,
+    "msg_type": 209,
+    "hex": "2e0000d1"
+  },
+  {
+    "name": "PDUSessionReleaseCommand",
+    "family": "5gsm",
+    "epd": 46,
+    "msg_type": 211,
+    "hex": "2e0000d31a"
+  },
+  {
+    "name": "PDUSessionReleaseComplete",
+    "family": "5gsm",
+    "epd": 46,
+    "msg_type": 212,
+    "hex": "2e0000d4"
+  },
+  {
+    "name": "FivegsmStatus",
+    "family": "5gsm",
+    "epd": 46,
+    "msg_type": 214,
+    "hex": "2e0000d61a"
+  },
+  {
+    "name": "AttachRequest",
+    "family": "emm",
+    "epd": 7,
+    "msg_type": 65,
+    "hex": "0741700bf6000000000000000000000200000003000000"
+  },
+  {
+    "name": "AttachAccept",
+    "family": "emm",
+    "epd": 7,
+    "msg_type": 66,
+    "hex": "07420000060000000000000003000000"
+  },
+  {
+    "name": "AttachComplete",
+    "family": "emm",
+    "epd": 7,
+    "msg_type": 67,
+    "hex": "07430003000000"
+  },
+  {
+    "name": "AttachReject",
+    "family": "emm",
+    "epd": 7,
+    "msg_type": 68,
+    "hex": "074411"
+  },
+  {
+    "name": "DetachRequestUEOriginating",
+    "family": "emm",
+    "epd": 7,
+    "msg_type": 69,
+    "hex": "0745700bf600000000000000000000"
+  },
+  {
+    "name": "DetachAccept",
+    "family": "emm",
+    "epd": 7,
+    "msg_type": 70,
+    "hex": "0746"
+  },
+  {
+    "name": "AuthenticationRequestLTE",
+    "family": "emm",
+    "epd": 7,
+    "msg_type": 82,
+    "hex": "075207000000000000000000000000000000001000000000000000000000000000000000"
+  },
+  {
+    "name": "AuthenticationResponseLTE",
+    "family": "emm",
+    "epd": 7,
+    "msg_type": 83,
+    "hex": "0753080000000000000000"
+  },
+  {
+    "name": "AuthenticationRejectLTE",
+    "family": "emm",
+    "epd": 7,
+    "msg_type": 84,
+    "hex": "0754"
+  },
+  {
+    "name": "AuthenticationFailureLTE",
+    "family": "emm",
+    "epd": 7,
+    "msg_type": 92,
+    "hex": "075c11"
+  },
+  {
+    "name": "IdentityRequestLTE",
+    "family": "emm",
+    "epd": 7,
+    "msg_type": 85,
+    "hex": "075501"
+  },
+  {
+    "name": "IdentityResponseLTE",
+    "family": "emm",
+    "epd": 7,
+    "msg_type": 86,
+    "hex": "075605f400000000"
+  },
+  {
+    "name": "SecurityModeCommandLTE",
+    "family": "emm",
+    "epd": 7,
+    "msg_type": 93,
+    "hex": "075d1100020000"
+  },
+  {
+    "name": "SecurityModeCompleteLTE",
+    "family": "emm",
+    "epd": 7,
+    "msg_type": 94,
+    "hex": "075e"
+  },
+  {
+    "name": "SecurityModeRejectLTE",
+    "family": "emm",
+    "epd": 7,
+    "msg_type": 95,
+    "hex": "075f11"
+  },
+  {
+    "name": "EMMStatus",
+    "family": "emm",
+    "epd": 7,
+    "msg_type": 96,
+    "hex": "076011"
+  },
+  {
+    "name": "ActivateDefaultEPSBearerContextRequest",
+    "family": "esm",
+    "epd": 2,
+    "msg_type": 193,
+    "hex": "0200c101090100050100000000"
+  },
+  {
+    "name": "ActivateDefaultEPSBearerContextAccept",
+    "family": "esm",
+    "epd": 2,
+    "msg_type": 194,
+    "hex": "0200c2"
+  },
+  {
+    "name": "ActivateDefaultEPSBearerContextReject",
+    "family": "esm",
+    "epd": 2,
+    "msg_type": 195,
+    "hex": "0200c36f"
+  },
+  {
+    "name": "DeactivateEPSBearerContextRequest",
+    "family": "esm",
+    "epd": 2,
+    "msg_type": 205,
+    "hex": "0200cd6f"
+  },
+  {
+    "name": "DeactivateEPSBearerContextAccept",
+    "family": "esm",
+    "epd": 2,
+    "msg_type": 206,
+    "hex": "0200ce"
+  },
+  {
+    "name": "PDNConnectivityRequest",
+    "family": "esm",
+    "epd": 2,
+    "msg_type": 208,
+    "hex": "0200d000"
+  },
+  {
+    "name": "PDNConnectivityReject",
+    "family": "esm",
+    "epd": 2,
+    "msg_type": 209,
+    "hex": "0200d16f"
+  },
+  {
+    "name": "ESMStatus",
+    "family": "esm",
+    "epd": 2,
+    "msg_type": 232,
+    "hex": "0200e86f"
+  }
+]

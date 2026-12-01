@@ -1,0 +1,32 @@
+apiVersion: v2
+name: mmt-5gc
+description: |
+  MMT Studio Core — greenfield Rel-19 5G SA Core packaged as a Helm
+  chart. Renders the same topology as the canonical kustomize base at
+  deploy/k8s/base: a Postgres/Valkey/etcd substrate, an OpenTelemetry
+  collector, and 24 stateless (plus the UPF/N3IWF Pattern-A) network
+  functions — NRF, NSSF, UDR, UDM, UDSF, AUSF, PCF, CHF, UPF, SMF, AF,
+  GMLC, LMF, NWDAF, SMSF, TSCTSF, TSNAF, NSACF, ADRF, DCCF, MFAF, NAIF,
+  AMF and N3IWF.
+
+  The chart is the artifact the sibling BSS/OSS repo's Argo CD
+  Application (deploy/argocd/apps/core.yaml, path
+  deploy/helm/charts/mmt-5gc) consumes. The chart name MUST stay
+  "mmt-5gc" so that Argo path resolves.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.27.0-0"
+keywords:
+  - 5g
+  - 6g
+  - 5gc
+  - core
+  - cnf
+  - sba
+home: https://github.com/makemytechnology/mmt-studio-5g6g-ha
+sources:
+  - https://github.com/makemytechnology/mmt-studio-5g6g-ha/tree/main/deploy/k8s
+maintainers:
+  - name: MakeMyTechnology
+    email: support@makemytechnology.com

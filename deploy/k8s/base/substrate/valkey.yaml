@@ -1,0 +1,81 @@
+# Valkey — in-memory KV store backing UDSF (the only state path for
+# UE / session context per the project's "single state path" rule).
+#
+# Slice-1 single-replica deployment with persistence to PVC. Prod
+# overlay should add a Valkey Sentinel chain for failover.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: valkey
+  namespace: mmt-5gc
+spec:
+  type: ClusterIP
+  selector:
+    app: valkey
+  ports:
+    - port: 6379
+      targetPort: 6379
+      name: valkey
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: valkey
+  namespace: mmt-5gc
+spec:
+  serviceName: valkey
+  replicas: 1
+  selector:
+    matchLabels:
+      app: valkey
+  template:
+    metadata:
+      labels:
+        app: valkey
+    spec:
+      containers:
+        - name: valkey
+          image: valkey/valkey:7-alpine
+          args:
+            - --appendonly
+            - "yes"
+            # This is the UE-CONTEXT store (UDSF). Eviction here is silent
+            # context loss: an AMF that cannot load a UE it registered.
+            # noeviction makes memory pressure a LOUD write failure the
+            # UDSF surfaces as 5xx instead. maxmemory sits under the pod
+            # limit so the failure is Valkey's, not the OOM killer's.
+            - --maxmemory
+            - 768mb
+            - --maxmemory-policy
+            - noeviction
+          ports:
+            - containerPort: 6379
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          readinessProbe:
+            exec:
+              command: ["valkey-cli", "ping"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            # EXPLICIT, not inherited. The Kubernetes default is 1s, and
+            # relying on it is how the SMF's N4 readiness check became a
+            # core-wide outage: /readyz ran a live PFCP heartbeat with a
+            # ~9s TS 29.244 retry budget, the kubelet gave up at 1s, and
+            # every SMF replica left the Service endpoints. health.Registry
+            # now answers within its own 800ms budget, so 2s is slack
+            # rather than the thing holding the probe up.
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits:   { cpu: 1,    memory: 1Gi }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 2Gi

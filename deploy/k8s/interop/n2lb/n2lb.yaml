@@ -1,0 +1,99 @@
+# n2lb — the N2 front door.
+#
+# A Kubernetes Service is not an N2 entry point:
+#   externalTrafficPolicy=Local  → only nodes running an AMF pod answer
+#                                  SCTP, so the whole RAN funnels through
+#                                  however many nodes the scheduler chose
+#                                  (measured: 3 nodes, 100 simultaneous
+#                                  gNB associations time out in INIT).
+#   externalTrafficPolicy=Cluster→ widens the surface but SNATs, which
+#                                  destroys the gNB source IP and with it
+#                                  sessionAffinity.
+# AWS NLB cannot substitute (TCP/UDP/TLS only — no SCTP). So the front
+# door is ours: see nf/n2lb for design + the accepted source-IP tradeoff.
+#
+# DaemonSet + hostNetwork: every node carrying this label is a real N2
+# endpoint on its own address, and entry capacity scales by labelling
+# more nodes — independently of AMF pod count or placement. Point gNBs
+# at the LB node addresses (all of them), exactly as with a vendor
+# appliance.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: n2lb
+  namespace: mmt-5gc
+  labels: { app: n2lb, tier: n2-entry }
+spec:
+  selector:
+    matchLabels: { app: n2lb }
+  template:
+    metadata:
+      labels: { app: n2lb, tier: n2-entry }
+    spec:
+      # hostNetwork so :38412 is the NODE's port — no kube-proxy DNAT,
+      # no SNAT, and the LB sees the gNB's true source address (which it
+      # needs for the consistent-hash backend choice, and logs so the
+      # gNB->AMF mapping is never lost).
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      # Runs only on nodes explicitly designated as N2 entry points.
+      nodeSelector:
+        frmcs.io/n2-entry: "true"
+      # The N2 entry tier is placed by the frmcs.io/n2-entry LABEL; these
+      # tolerations only stop existing pool taints from blocking it, so
+      # an operator can designate entry nodes in ANY pool (the whole
+      # point: entry capacity is independent of AMF placement).
+      tolerations:
+        - key: frmcs.io/n2-entry
+          operator: Exists
+          effect: NoSchedule
+        - key: mmt.io/pool
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: n2lb
+          image: 172.31.30.189:5000/mmtsc/n2lb:v1
+          imagePullPolicy: IfNotPresent
+          env:
+            # The AMF set behind the door — the NGAP service's ClusterIP
+            # (NOT `amf`, which is the SBI/metrics ClusterIP on 8080).
+            # In-cluster kube-proxy spreads across AMF pods here, which
+            # is where kube-proxy works fine: the problem it could not
+            # solve was the EXTERNAL entry surface, and that is now this
+            # DaemonSet's job.
+            # FOLLOW-UP: pointing this at a headless service and
+            # expanding all A records would give n2lb one Backend per AMF
+            # instance, enabling its per-instance consistent-hash
+            # affinity + per-instance health. With a single ClusterIP
+            # entry the pool degenerates to one backend and affinity is
+            # effectively delegated to kube-proxy.
+            - { name: N2LB_BACKENDS, value: "amf-ngap.mmt-5gc.svc.cluster.local:38412" }
+            - { name: N2LB_BIND,     value: "0.0.0.0" }
+            - { name: N2LB_PORT,     value: "38412" }
+            # Deep accept queue: a RAN restart returns thousands of
+            # associations at once; a shallow backlog drops INITs and the
+            # gNB reports a connect timeout.
+            - { name: N2LB_BACKLOG,  value: "8192" }
+            - { name: N2LB_PROBE_INTERVAL, value: "5s" }
+            - { name: LOG_LEVEL,     value: "info" }
+          ports:
+            - { name: ngap,  containerPort: 38412, protocol: SCTP, hostPort: 38412 }
+            - { name: probe, containerPort: 8081 }
+          readinessProbe:
+            httpGet: { path: /readyz, port: 8081 }
+            periodSeconds: 5
+            # EXPLICIT, not inherited. The Kubernetes default is 1s, and
+            # relying on it is how the SMF's N4 readiness check became a
+            # core-wide outage: /readyz ran a live PFCP heartbeat with a
+            # ~9s TS 29.244 retry budget, the kubelet gave up at 1s, and
+            # every SMF replica left the Service endpoints. health.Registry
+            # now answers within its own 800ms budget, so 2s is slack
+            # rather than the thing holding the probe up.
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8081 }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: "500m", memory: "256Mi" }
+            limits:   { cpu: "2",    memory: "1Gi" }

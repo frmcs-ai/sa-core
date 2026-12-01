@@ -1,0 +1,45 @@
+{{/* Copyright (c) 2026 MakeMyTechnology. All rights reserved. */}}
+{{/*
+  MetalLB IP pools for the AMF N2/SCTP and N3IWF NWu LoadBalancer Services.
+  Gated: MetalLB must be installed cluster-wide (metallb-system). Operators
+  who manage MetalLB pools separately should set metallb.enabled=false and
+  override the Service loadBalancerIP / address ranges for their cluster.
+*/}}
+{{- if .Values.metallb.enabled }}
+---
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: amf-ngap-pool
+  namespace: {{ .Values.metallb.namespace }}
+spec:
+  addresses:
+    {{- toYaml .Values.metallb.amfNgap.addresses | nindent 4 }}
+---
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: amf-ngap-l2
+  namespace: {{ .Values.metallb.namespace }}
+spec:
+  ipAddressPools:
+    - amf-ngap-pool
+---
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: n3iwf-nwu-pool
+  namespace: {{ .Values.metallb.namespace }}
+spec:
+  addresses:
+    {{- toYaml .Values.metallb.n3iwfNwu.addresses | nindent 4 }}
+---
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: n3iwf-nwu-l2
+  namespace: {{ .Values.metallb.namespace }}
+spec:
+  ipAddressPools:
+    - n3iwf-nwu-pool
+{{- end }}

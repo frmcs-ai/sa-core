@@ -1,0 +1,127 @@
+# Nnrf_AccessToken — OAuth2 client_credentials token endpoint hosted by NRF.
+#
+# LOCAL specs:
+#   specs/3gpp/ts_129510v190600p.pdf §5.4 (operations) + §6.3 (data model)
+#   specs/3gpp/ts_133501v190600p.pdf §13.4.1 (NF-NF authorization framework)
+
+openapi: 3.0.3
+info:
+  title: Nnrf_AccessToken
+  version: "1.3.0-rel19"
+  description: |
+    NRF as OAuth2 Authorization Server — issues access tokens (RFC 6749
+    client_credentials grant) per TS 33.501 §13.4.1 + TS 29.510 §5.4.
+  x-spec-source: specs/3gpp/ts_129510v190600p.pdf
+  x-spec-section: "TS 29.510 §5.4"
+
+servers:
+  - url: '{apiRoot}/oauth2'
+    variables:
+      apiRoot:
+        default: https://example.com
+
+paths:
+
+  /token:
+    post:
+      operationId: AccessTokenRequest
+      summary: Issue an OAuth2 access token
+      description: |
+        TS 29.510 §5.4.2.2.2 (AccessTokenRequest). The NF consumer requests
+        an access token to call a target NF. The NRF returns a JWT signed
+        with its private key (advertised via /oauth2/jwks per TS 33.501
+        §13.4.1.2).
+      tags: [AccessToken]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: { $ref: '#/components/schemas/AccessTokenReq' }
+      responses:
+        "200":
+          description: AccessTokenRsp (TS 29.510 §6.3.5.2.3).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccessTokenRsp' }
+        "400":
+          description: AccessTokenErr (TS 29.510 §6.3.5.2.4).
+          content:
+            application/json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/AccessTokenErr' }
+
+  /jwks:
+    get:
+      operationId: GetJWKS
+      summary: Public JWKS for verifying issued tokens
+      description: |
+        TS 33.501 §13.4.1.2.1 — public-key set used by NF service producers
+        to verify access-token signatures. Conforms to RFC 7517 §5.
+      tags: [AccessToken]
+      responses:
+        "200":
+          description: JSON Web Key Set (RFC 7517 §5).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  keys:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+
+components:
+  schemas:
+
+    AccessTokenReq:
+      # TS 29.510 §6.3.5.2.2 (Table 6.3.5.2.2-1).
+      type: object
+      required: [grant_type, nfInstanceId, scope, targetNfType]
+      properties:
+        grant_type:
+          type: string
+          enum: [client_credentials]
+          description: TS 29.510 §6.3.5.2.2 — only client_credentials defined.
+        nfInstanceId:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/NfInstanceId'
+        nfType:
+          $ref: 'TS29510_Nnrf_NFManagement.yaml#/components/schemas/NFType'
+        targetNfType:
+          $ref: 'TS29510_Nnrf_NFManagement.yaml#/components/schemas/NFType'
+        scope:
+          type: string
+          description: |
+            Space-separated service names the consumer wants to access on
+            the target NF, TS 29.510 §6.3.5.2.2.
+        targetNfInstanceId:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/NfInstanceId'
+        requesterPlmn:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/PlmnId'
+        requesterPlmnList:
+          type: array
+          items: { $ref: 'TS29571_CommonData.yaml#/components/schemas/PlmnId' }
+        targetPlmn:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/PlmnId'
+        requesterSnssaiList:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/SnssaiList'
+        targetSnssaiList:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/SnssaiList'
+
+    AccessTokenRsp:
+      # TS 29.510 §6.3.5.2.3 (Table 6.3.5.2.3-1).
+      type: object
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token:
+          type: string
+          description: Signed JWT, TS 33.501 §13.4.1.2.
+        token_type:
+          type: string
+          enum: [Bearer]
+        expires_in:
+          type: integer
+          minimum: 1
+          description: TTL in seconds, TS 29.510 §6.3.5.2.3.
+        scope:
+          type: string

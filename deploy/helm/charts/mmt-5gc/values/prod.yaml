@@ -1,0 +1,11 @@
+# Prod overlay — the chart defaults are already prod-shaped (AMF x3, NFs x2,
+# UPF/N3IWF x1, SCTP NGAP). PostgreSQL credentials and DSNs are required
+# operator-owned Secrets; this values file never carries them. Set the MetalLB
+# ranges to the pool the cluster actually owns.
+global:
+  imagePullPolicy: IfNotPresent
+# metallb:
+#   amfNgap:
+#     addresses: ["<cluster-owned-range>"]
+#   n3iwfNwu:
+#     addresses: ["<cluster-owned-range>"]

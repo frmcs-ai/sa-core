@@ -1,0 +1,27 @@
+# MetalLB IP pool for the N3IWF's external NWu listener (IKE UDP/500 +
+# NAT-T UDP/4500). Same assumptions as the AMF pool (metallb.yaml in
+# deploy/k8s/base/amf): MetalLB installed cluster-wide, L2 mode, a
+# literal start-end range to pin the lowest assignable address.
+#
+# Distinct address from the AMF pool — untrusted UEs reach the N3IWF
+# VIP over the public/non-3GPP side, while the gNB reaches the AMF VIP.
+# Operator overlays should override .spec.addresses to the cluster's
+# actual pool and pin loadBalancerIP on the n3iwf-nwu Service.
+---
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: n3iwf-nwu-pool
+  namespace: metallb-system
+spec:
+  addresses:
+    - 172.30.0.20-172.30.0.24
+---
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: n3iwf-nwu-l2
+  namespace: metallb-system
+spec:
+  ipAddressPools:
+    - n3iwf-nwu-pool

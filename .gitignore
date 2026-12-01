@@ -1,0 +1,30 @@
+# Binaries
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+# `go build ./codecs/sbigen` and ./cmd/<x> drop binaries at repo root
+# unless -o is passed; ignore the known names.
+/sbigen
+/speccheck
+/codecs/tools/sbigen/sbigen
+
+# Coverage
+coverage.out
+coverage.html
+*.cover
+
+# Go workspace — go.work IS committed (used for cross-module imports between
+# main and the codec generator modules). go.work.sum is also committed.
+
+# Local config / env
+.env
+.env.local
+
+# Editor / OS
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store

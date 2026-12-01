@@ -1,0 +1,89 @@
+# UDR — Unified Data Repository.
+#
+# Stateless pod (subscriber data lives in Postgres). 2 replicas;
+# subscriber seeding owned externally by mmt-studio-bss-oss.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: udr-config
+  namespace: mmt-5gc
+data:
+  NRF_REG_HEARTBEAT_SECONDS: ""
+  NRF_REG_CAPACITY: ""
+  PG_MAX_CONNS: "16"
+  UDR_SBI_ADDR: ":8080"
+  UDR_PROBE_ADDR: ":8081"
+  UDR_METRICS_ADDR: ":9090"
+  UDR_NRF_ENDPOINT: http://nrf.mmt-5gc.svc.cluster.local:8080
+  UDR_ADVERTISED_FQDN: udr.mmt-5gc.svc.cluster.local
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: udr
+  namespace: mmt-5gc
+spec:
+  type: ClusterIP
+  selector:
+    app: udr
+  ports:
+    - { port: 8080, targetPort: 8080, name: sbi }
+    - { port: 9090, targetPort: 9090, name: metrics }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: udr
+  namespace: mmt-5gc
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: udr
+  template:
+    metadata:
+      labels:
+        app: udr
+    spec:
+      containers:
+        - name: udr
+          image: mmtsc/udr:latest
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: { name: udr-config }
+          env:
+            # Required Secret contract. The operator supplies both values;
+            # the application has no migration-DSN fallback.
+            - name: PG_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: udr-postgres-dsns
+                  key: PG_DSN_DIRECT
+                  optional: false
+            - name: PG_MIGRATE_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: udr-postgres-dsns
+                  key: PG_MIGRATE_DSN
+                  optional: false
+          ports:
+            - { containerPort: 8080, name: sbi }
+            - { containerPort: 8081, name: probe }
+            - { containerPort: 9090, name: metrics }
+          readinessProbe:
+            httpGet: { path: /readyz, port: probe }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            # EXPLICIT, not inherited. The Kubernetes default is 1s, and
+            # relying on it is how the SMF's N4 readiness check became a
+            # core-wide outage: /readyz ran a live PFCP heartbeat with a
+            # ~9s TS 29.244 retry budget, the kubelet gave up at 1s, and
+            # every SMF replica left the Service endpoints. health.Registry
+            # now answers within its own 800ms budget, so 2s is slack
+            # rather than the thing holding the probe up.
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits:   { cpu: 500m, memory: 512Mi }

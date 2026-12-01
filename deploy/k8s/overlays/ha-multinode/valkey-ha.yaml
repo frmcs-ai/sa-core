@@ -1,0 +1,347 @@
+# Copyright (c) 2026 MakeMyTechnology. All rights reserved.
+#
+# Valkey HA chain — primary/replica x3 + Sentinel x3 + HAProxy front.
+#
+# The UDSF (and through it every stateless NF) dials `valkey:6379`.
+# That Service now selects the HAProxy pods, whose tcp-check only
+# passes the pod whose "info replication" says role:master — so writes
+# always land on the current primary, and a Sentinel-driven failover
+# flips HAProxy automatically. ZERO client/code changes.
+#
+# Bootstrap: valkey-ha-0 starts as primary (no Sentinel state yet);
+# replicas follow it. After any failover, restarting pods ask Sentinel
+# who the primary is before deciding their role, so an old primary
+# rejoins as a replica instead of split-braining.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: valkey-nodes          # headless: stable per-pod DNS for replication
+  namespace: mmt-5gc
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: valkey-ha
+  ports:
+    - { port: 6379, name: valkey }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: valkey-ha-entrypoint
+  namespace: mmt-5gc
+data:
+  start.sh: |
+    #!/bin/sh
+    # Role decision: ask Sentinel for the live primary; fall back to
+    # "pod-0 is primary" only when Sentinel has no answer (bootstrap).
+    set -x
+    NS=mmt-5gc
+    SELF="${HOSTNAME}.valkey-nodes.${NS}.svc.cluster.local"
+    # UE-context store: NEVER evict (silent context loss) — fail writes
+    # loudly at a maxmemory below the pod limit instead.
+    #
+    # SIZED FROM MEASUREMENT, not from a guess. The 2026-08-25 1M rung
+    # ran 998,936 registrations + 465,522 PDU sessions = 1,464,458
+    # entities across 4,547,857 keys at exactly 3.00G of 3.00G:
+    #     ~3.1 keys and ~2,200 BYTES of used_memory per entity.
+    # The AMF then logged 1,298/min of "SET: OOM command not allowed"
+    # while BOTH NFs sat idle and healthy (AMF saturation 0.09, SMF
+    # 0.66) with 1.63M IP addresses still free and etcd at 1.2 GB with
+    # no alarms. The state tier was the ceiling; nothing else was near
+    # one.
+    #
+    # BE GENEROUS. 1M registrations + 1M sessions = 2M entities ~= 4.4
+    # GiB, so 3g and 6g are both the wrong ORDER, not merely tight. A
+    # state node is an r6i.4xlarge with 128 GiB and hosts ONE Valkey
+    # pod, so 32g is a quarter of a node it was never using -- against a
+    # failure mode (noeviction refusing writes) that costs an entire
+    # rung to discover and looks like an idle core while it happens.
+    #
+    # 32g covers ~15M entities, i.e. the 1M rung with ~7x spare and the
+    # next several rungs without touching this file. The scarce resource
+    # here is rig time, not RAM.
+    #
+    # Keep maxmemory strictly BELOW the pod limit: the gap absorbs the
+    # AOF-rewrite fork, the replication backlog and allocator overhead,
+    # so Valkey refuses a write cleanly instead of the OOM killer taking
+    # the pod -- which is the whole point of noeviction.
+    #
+    # NOTE: the earlier "12.4 KB RSS per held session, state tier fits at
+    # 1M" figure was NF PROCESS RSS and says nothing about maxmemory,
+    # which is what actually refuses writes. Size from used_memory.
+    ARGS="--appendonly yes --maxmemory ${VALKEY_MAXMEMORY:-32gb} --maxmemory-policy noeviction \
+          --replica-announce-ip ${SELF} \
+          --protected-mode no"
+    PRIMARY=$(valkey-cli -h valkey-sentinel -p 26379 \
+                sentinel get-master-addr-by-name mymaster 2>/dev/null | head -1)
+    if [ -z "$PRIMARY" ]; then
+      if [ "${HOSTNAME##*-}" = "0" ]; then exec valkey-server $ARGS; fi
+      PRIMARY="valkey-ha-0.valkey-nodes.${NS}.svc.cluster.local"
+    fi
+    if [ "$PRIMARY" = "$SELF" ]; then exec valkey-server $ARGS; fi
+    exec valkey-server $ARGS --replicaof "$PRIMARY" 6379
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: valkey-ha
+  namespace: mmt-5gc
+spec:
+  serviceName: valkey-nodes
+  replicas: 3
+  selector:
+    matchLabels:
+      app: valkey-ha
+  template:
+    metadata:
+      labels:
+        app: valkey-ha
+    spec:
+      nodeSelector:
+        mmt.io/pool: state
+      tolerations:
+        - { key: mmt.io/pool, operator: Equal, value: state, effect: NoSchedule }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: valkey-ha
+      containers:
+        - name: valkey
+          image: valkey/valkey:7-alpine
+          command: ["/bin/sh", "/scripts/start.sh"]
+          ports:
+            - containerPort: 6379
+          volumeMounts:
+            - { name: data,    mountPath: /data }
+            - { name: scripts, mountPath: /scripts }
+          readinessProbe:
+            exec:
+              command: ["valkey-cli", "ping"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            # EXPLICIT, not inherited. The Kubernetes default is 1s, and
+            # relying on it is how the SMF's N4 readiness check became a
+            # core-wide outage: /readyz ran a live PFCP heartbeat with a
+            # ~9s TS 29.244 retry budget, the kubelet gave up at 1s, and
+            # every SMF replica left the Service endpoints. health.Registry
+            # now answers within its own 800ms budget, so 2s is slack
+            # rather than the thing holding the probe up.
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            # The memory LIMIT must exceed maxmemory (12g) with room for
+            # the AOF buffer, replication backlog and allocator
+            # overhead -- otherwise the OOM killer wins the race that
+            # noeviction was specifically meant to lose loudly, and a
+            # clean 5xx becomes a killed pod.
+            #
+            # cpu 4 because Valkey executes commands on a SINGLE thread
+            # and the UDSF fans every registration AND every PDU session
+            # through it; the spare cores serve I/O threads, AOF fsync
+            # and replication rather than sitting idle.
+            requests: { cpu: 1,   memory: 8Gi }
+            limits:   { cpu: 4,   memory: 40Gi }
+      volumes:
+        - name: scripts
+          configMap:
+            name: valkey-ha-entrypoint
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 5Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: valkey-sentinel
+  namespace: mmt-5gc
+spec:
+  type: ClusterIP
+  selector:
+    app: valkey-sentinel
+  ports:
+    - { port: 26379, name: sentinel }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: valkey-sentinel-conf
+  namespace: mmt-5gc
+data:
+  # Static seed config — Sentinel rewrites its config at runtime, so
+  # each pod copies this to its PVC on FIRST boot only; after that the
+  # rewritten (topology-aware) file on the PVC wins across restarts.
+  sentinel.conf: |
+    port 26379
+    sentinel resolve-hostnames yes
+    sentinel announce-hostnames yes
+    sentinel monitor mymaster valkey-ha-0.valkey-nodes.mmt-5gc.svc.cluster.local 6379 2
+    sentinel down-after-milliseconds mymaster 5000
+    sentinel failover-timeout mymaster 15000
+    sentinel parallel-syncs mymaster 1
+  start.sh: |
+    #!/bin/sh
+    set -x
+    if [ ! -f /data/sentinel.conf ]; then
+      cp /etc/valkey-sentinel/sentinel.conf /data/sentinel.conf
+    fi
+    exec valkey-server /data/sentinel.conf --sentinel
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: valkey-sentinel
+  namespace: mmt-5gc
+spec:
+  serviceName: valkey-sentinel
+  replicas: 3
+  selector:
+    matchLabels:
+      app: valkey-sentinel
+  template:
+    metadata:
+      labels:
+        app: valkey-sentinel
+    spec:
+      nodeSelector:
+        mmt.io/pool: state
+      tolerations:
+        - { key: mmt.io/pool, operator: Equal, value: state, effect: NoSchedule }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: valkey-sentinel
+      containers:
+        - name: sentinel
+          image: valkey/valkey:7-alpine
+          command: ["/bin/sh", "/scripts/start.sh"]
+          ports:
+            - containerPort: 26379
+          volumeMounts:
+            - { name: data,    mountPath: /data }
+            - { name: scripts, mountPath: /scripts }
+            - { name: conf,    mountPath: /etc/valkey-sentinel }
+          readinessProbe:
+            exec:
+              command: ["valkey-cli", "-p", "26379", "ping"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            # EXPLICIT, not inherited. The Kubernetes default is 1s, and
+            # relying on it is how the SMF's N4 readiness check became a
+            # core-wide outage: /readyz ran a live PFCP heartbeat with a
+            # ~9s TS 29.244 retry budget, the kubelet gave up at 1s, and
+            # every SMF replica left the Service endpoints. health.Registry
+            # now answers within its own 800ms budget, so 2s is slack
+            # rather than the thing holding the probe up.
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 50m,  memory: 64Mi }
+            limits:   { cpu: 250m, memory: 256Mi }
+      volumes:
+        - name: scripts
+          configMap:
+            name: valkey-sentinel-conf
+        - name: conf
+          configMap:
+            name: valkey-sentinel-conf
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 100Mi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: valkey-haproxy-conf
+  namespace: mmt-5gc
+data:
+  haproxy.cfg: |
+    defaults
+      mode tcp
+      timeout connect 3s
+      timeout client  330s
+      timeout server  330s
+    resolvers kubedns
+      parse-resolv-conf
+      hold valid 2s
+    frontend valkey_in
+      bind *:6379
+      default_backend valkey_primary
+    backend valkey_primary
+      option tcp-check
+      tcp-check connect
+      tcp-check send PING\r\n
+      tcp-check expect string +PONG
+      tcp-check send info\ replication\r\n
+      tcp-check expect string role:master
+      tcp-check send QUIT\r\n
+      tcp-check expect string +OK
+      server v0 valkey-ha-0.valkey-nodes.mmt-5gc.svc.cluster.local:6379 check inter 1s fall 2 rise 2 resolvers kubedns init-addr none
+      server v1 valkey-ha-1.valkey-nodes.mmt-5gc.svc.cluster.local:6379 check inter 1s fall 2 rise 2 resolvers kubedns init-addr none
+      server v2 valkey-ha-2.valkey-nodes.mmt-5gc.svc.cluster.local:6379 check inter 1s fall 2 rise 2 resolvers kubedns init-addr none
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: valkey-haproxy
+  namespace: mmt-5gc
+  labels:
+    app: valkey-haproxy
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: valkey-haproxy
+  template:
+    metadata:
+      labels:
+        app: valkey-haproxy
+    spec:
+      containers:
+        - name: haproxy
+          image: haproxy:2.9-alpine
+          ports:
+            - containerPort: 6379
+          volumeMounts:
+            - { name: conf, mountPath: /usr/local/etc/haproxy }
+          readinessProbe:
+            tcpSocket:
+              port: 6379
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            # EXPLICIT, not inherited. The Kubernetes default is 1s, and
+            # relying on it is how the SMF's N4 readiness check became a
+            # core-wide outage: /readyz ran a live PFCP heartbeat with a
+            # ~9s TS 29.244 retry budget, the kubelet gave up at 1s, and
+            # every SMF replica left the Service endpoints. health.Registry
+            # now answers within its own 800ms budget, so 2s is slack
+            # rather than the thing holding the probe up.
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 100m, memory: 64Mi }
+            limits:   { cpu: 1,    memory: 256Mi }
+      volumes:
+        - name: conf
+          configMap:
+            name: valkey-haproxy-conf
+# NOTE: the `valkey` Service every NF dials is kept by PATCHING its
+# selector to app=valkey-haproxy in the overlay kustomization — not by
+# re-declaring it here, which would collide with the base resource.

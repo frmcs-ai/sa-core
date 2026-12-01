@@ -1,0 +1,24 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Prod overlay: 3 replicas per NF, real SCTP, MetalLB pool, plus a
+# path for swapping in the CNPG-managed Postgres cluster and
+# Valkey Sentinel chain (left as operator-owned tickets — see
+# deploy/k8s/README.md "Production hardening").
+namespace: mmt-5gc
+
+resources:
+  - ../../base
+  - ../../base/amf/metallb
+
+replicas:
+  - { name: nrf,  count: 3 }
+  - { name: nssf, count: 3 }
+  - { name: udr,  count: 3 }
+  - { name: udm,  count: 3 }
+  - { name: ausf, count: 3 }
+  - { name: udsf, count: 3 }
+  - { name: amf,  count: 3 }
+
+# PostgreSQL Secrets are operator-owned prerequisites and are never rendered
+# by this overlay. See deploy/README.md for the exact names and required keys.

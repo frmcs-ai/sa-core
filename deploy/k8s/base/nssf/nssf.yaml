@@ -1,0 +1,93 @@
+# NSSF — Network Slice Selection Function.
+#
+# Pure-policy NF (no DB, no UDSF). Policy YAML is mounted from a
+# ConfigMap; rolling the ConfigMap requires a pod restart (kustomize
+# auto-suffixes the ConfigMap name on content change).
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nssf-config
+  namespace: mmt-5gc
+data:
+  NRF_REG_HEARTBEAT_SECONDS: ""
+  NRF_REG_CAPACITY: ""
+  NSSF_POLICY_PATH: /etc/nssf/policy.yaml
+  NSSF_SBI_ADDR: ":8080"
+  NSSF_PROBE_ADDR: ":8081"
+  NSSF_METRICS_ADDR: ":9090"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nssf-policy
+  namespace: mmt-5gc
+data:
+  policy.yaml: |
+    # No operator slice is invented by the generic base. NSSF returns
+    # NO_NETWORK_SLICE_AVAILABLE until an environment overlay supplies policy.
+    default: []
+    rules: []
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nssf
+  namespace: mmt-5gc
+spec:
+  type: ClusterIP
+  selector:
+    app: nssf
+  ports:
+    - { port: 8080, targetPort: 8080, name: sbi }
+    - { port: 9090, targetPort: 9090, name: metrics }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nssf
+  namespace: mmt-5gc
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: nssf
+  template:
+    metadata:
+      labels:
+        app: nssf
+    spec:
+      containers:
+        - name: nssf
+          image: mmtsc/nssf:latest
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: { name: nssf-config }
+          ports:
+            - { containerPort: 8080, name: sbi }
+            - { containerPort: 8081, name: probe }
+            - { containerPort: 9090, name: metrics }
+          volumeMounts:
+            - name: policy
+              mountPath: /etc/nssf
+              readOnly: true
+          readinessProbe:
+            httpGet: { path: /readyz, port: probe }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            # EXPLICIT, not inherited. The Kubernetes default is 1s, and
+            # relying on it is how the SMF's N4 readiness check became a
+            # core-wide outage: /readyz ran a live PFCP heartbeat with a
+            # ~9s TS 29.244 retry budget, the kubelet gave up at 1s, and
+            # every SMF replica left the Service endpoints. health.Registry
+            # now answers within its own 800ms budget, so 2s is slack
+            # rather than the thing holding the probe up.
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits:   { cpu: 200m, memory: 128Mi }
+      volumes:
+        - name: policy
+          configMap:
+            name: nssf-policy

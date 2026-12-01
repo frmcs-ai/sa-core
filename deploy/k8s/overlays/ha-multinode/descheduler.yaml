@@ -1,0 +1,156 @@
+# descheduler — the production answer to "Kubernetes never rebalances".
+#
+# topologySpreadConstraints only act at SCHEDULING time. Any restart
+# while a node is cordoned/NotReady/briefly full lets replicas co-locate
+# legally, and they stay co-located forever. For the AMF that halves the
+# N2 entry surface (externalTrafficPolicy=Local: node spread == entry
+# points) — bit us live three times across two builds. The descheduler
+# (kubernetes-sigs) periodically evicts pods that VIOLATE their spread
+# constraints so the scheduler re-places them correctly. Every AMF has
+# a PDB (pdb.yaml) so eviction never drops below quorum, and the AMF's
+# graceful drain (AMF_DRAIN_DEADLINE) handles the N2 side.
+#
+# Runs every 2 minutes; only the two policies that matter here.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: descheduler
+  namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: descheduler
+rules:
+  - apiGroups: ["", "events.k8s.io"]
+    resources: ["events"]
+    verbs: ["create", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["nodes", "namespaces"]
+    verbs: ["get", "watch", "list"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "watch", "list", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/eviction"]
+    verbs: ["create"]
+  - apiGroups: ["scheduling.k8s.io"]
+    resources: ["priorityclasses"]
+    verbs: ["get", "watch", "list"]
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["get", "watch", "list"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets", "statefulsets", "deployments"]
+    verbs: ["get", "watch", "list"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create", "get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: descheduler
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: descheduler
+subjects:
+  - kind: ServiceAccount
+    name: descheduler
+    namespace: kube-system
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: descheduler-policy
+  namespace: kube-system
+data:
+  policy.yaml: |
+    apiVersion: "descheduler/v1alpha2"
+    kind: "DeschedulerPolicy"
+    profiles:
+      - name: spread
+        pluginConfig:
+          - name: "DefaultEvictor"
+            args:
+              evictLocalStoragePods: false
+              evictSystemCriticalPods: false
+              ignorePvcPods: true
+              nodeFit: true          # only evict if the pod CAN land somewhere better
+              # NEVER EVICT AN AMF. An AMF holds live SCTP associations:
+              # evicting one does not "move" anything, it tears down every
+              # N2 link on that pod and fails every UE behind them. With
+              # externalTrafficPolicy=Local the node IS the entry point, so
+              # there is no graceful handover to move to.
+              #
+              # Observed on the 1M rung: 7 AMF replicas on a 5-node control
+              # pool make duplicates UNAVOIDABLE, so RemoveDuplicates evicted
+              # every 2 minutes forever. Each eviction killed that pod's SCTP
+              # associations and the replacement then sat Pending on
+              # "Insufficient cpu". Six of 28 tester shards died on
+              # BrokenPipeError -- 31,546 registrations and 4,025 PDU
+              # establishments -- while the AMF logged nothing wrong.
+              #
+              # nodeFit did NOT prevent this: it compares requests against
+              # allocatable and does not model the exclusive cpusets or the
+              # topology-spread constraint the scheduler actually enforces,
+              # so it approved evictions whose replacements could not land.
+              labelSelector:
+                matchExpressions:
+                  - key: app
+                    operator: NotIn
+                    values: ["amf"]
+          - name: "RemovePodsViolatingTopologySpreadConstraint"
+            args:
+              constraints:
+                - DoNotSchedule
+              namespaces:
+                include: ["mmt-5gc"]
+          - name: "RemoveDuplicates"
+            args:
+              namespaces:
+                include: ["mmt-5gc"]
+        plugins:
+          balance:
+            enabled:
+              - "RemovePodsViolatingTopologySpreadConstraint"
+              - "RemoveDuplicates"
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: descheduler
+  namespace: kube-system
+spec:
+  schedule: "*/2 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          serviceAccountName: descheduler
+          restartPolicy: Never
+          priorityClassName: system-cluster-critical
+          tolerations:
+            - { key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule }
+          containers:
+            - name: descheduler
+              image: registry.k8s.io/descheduler/descheduler:v0.31.0
+              command:
+                - /bin/descheduler
+                - --policy-config-file=/policy/policy.yaml
+                - --v=3
+              volumeMounts:
+                - name: policy
+                  mountPath: /policy
+              resources:
+                requests: { cpu: 100m, memory: 128Mi }
+                limits:   { cpu: 500m, memory: 256Mi }
+          volumes:
+            - name: policy
+              configMap:
+                name: descheduler-policy

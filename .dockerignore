@@ -1,0 +1,46 @@
+# Copyright (c) 2026 MakeMyTechnology. All rights reserved.
+#
+# Keep the build context small — without this, every `docker build`
+# tarballs the entire repo (including specs/ PDFs which are >100 MB).
+
+# Tests + scratch
+**/*_test.go
+**/testdata/
+
+# Local-only outputs
+/bin/
+/dist/
+/out/
+
+# Specs are huge and never needed in the runtime image (speccheck
+# runs at dev/CI time, not in the container).
+/specs/
+
+# Generated NGAP / NAS / PFCP intermediate test fixtures
+/codecs/gen/ngap/testdata/
+/codecs/gen/nas/testdata/
+/codecs/gen/pfcp/testdata/
+
+# Docs + memory + tooling not needed at runtime
+/docs/
+/CONTRIBUTING.md
+
+# Version control
+.git/
+.git
+.github/
+
+# Native outputs belong to their container build, never the host build context.
+/libs/dpdk-25.11/build/
+**/*.o
+**/*.so
+**/*.so.*
+**/__pycache__/
+
+# Editor noise
+.vscode/
+.idea/
+*.swp
+
+# Deploy meta (don't copy into the image)
+/deploy/

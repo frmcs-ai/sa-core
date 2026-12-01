@@ -1,0 +1,138 @@
+# Nnwdaf_MLModelProvision — NWDAF MTLF ML-model provisioning.
+#
+# LOCAL spec: specs/3gpp/ts_129520v190601p.pdf §4.10.2 (operations) +
+# §5.4.6.2 (data model). Architecture: TS 23.288 (NWDAF AnLF/MTLF
+# split + AI/ML framework).
+#
+# Slice-1 scope: the ML-model provisioning subscription lifecycle —
+# Subscribe (TS 29.520 §4.10.2.2) and Unsubscribe (§4.10.2.4). This is
+# the MTLF (Model Training Logical Function) role of the NWDAF: a
+# consumer (the AnLF, or another NF) subscribes to be provided with a
+# trained ML model for a given analytics event, and the MTLF notifies
+# the model (address) on the callback URI. MLModelTraining (§4.11) and
+# the federated-learning variants are later slices. The subscription
+# lives in UDSF (realm=nwdaf) so any NWDAF replica serves the
+# Unsubscribe.
+#
+# Every operation and schema carries a "TS 29.520 §x.y" cite so
+# tools/speccheck can confirm the local PDF contains that clause.
+
+openapi: 3.0.3
+info:
+  title: Nnwdaf_MLModelProvision
+  version: "1.4.0-rel19"
+  description: |
+    NWDAF MTLF — ML-model provisioning (TS 29.520 §4.10.2).
+    Hand-curated from the local 3GPP PDF; narrowed to Subscribe +
+    Unsubscribe.
+  x-spec-source: specs/3gpp/ts_129520v190601p.pdf
+  x-spec-section: "TS 29.520 §4.10.2"
+
+servers:
+  - url: '{apiRoot}/nnwdaf-mlmodelprovision/v1'
+    variables:
+      apiRoot:
+        default: https://example.com
+        description: TS 29.501 §6.1 — apiRoot.
+
+paths:
+
+  /subscriptions:
+    post:
+      operationId: CreateMLModelProvisionSubscription
+      summary: Subscribe to ML-model provisioning
+      description: |
+        TS 29.520 §4.10.2.2 (Nnwdaf_MLModelProvision_Subscribe). The
+        consumer subscribes to be provided with a trained ML model for
+        the requested analytics event(s); the MTLF creates the
+        subscription resource.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NwdafMLModelProvSubsc' }
+      responses:
+        '201':
+          description: |
+            TS 29.520 §4.10.2.2 — subscription created. Location carries
+            {apiRoot}/nnwdaf-mlmodelprovision/v1/subscriptions/{subscriptionId}.
+          headers:
+            Location:
+              required: true
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NwdafMLModelProvSubsc' }
+        '400':
+          description: Bad request (TS 29.520 §6.1).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '500':
+          description: Internal error (TS 29.520 §6.1).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+  /subscriptions/{subscriptionId}:
+    delete:
+      operationId: DeleteMLModelProvisionSubscription
+      summary: Unsubscribe from ML-model provisioning
+      description: |
+        TS 29.520 §4.10.2.4 (Nnwdaf_MLModelProvision_Unsubscribe). The
+        consumer deletes the ML-model provisioning subscription.
+      parameters:
+        - name: subscriptionId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204':
+          description: TS 29.520 §4.10.2.4 — subscription deleted.
+        '404':
+          description: Unknown subscriptionId (TS 29.520 §6.1).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '500':
+          description: Internal error (TS 29.520 §6.1).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+components:
+  schemas:
+
+    NwdafMLModelProvSubsc:
+      # TS 29.520 §5.4.6.2.2 — narrowed to the mandatory subscription core.
+      type: object
+      required: [mLEventSubscs, notifUri]
+      properties:
+        mLEventSubscs:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/MLEventSubscription' }
+        notifUri: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Uri' }
+        suppFeats: { $ref: 'TS29571_CommonData.yaml#/components/schemas/SupportedFeatures' }
+
+    MLEventSubscription:
+      # TS 29.520 §5.4.6.2.3 — narrowed to the analytics event the model
+      # is trained for.
+      type: object
+      required: [mLEvent]
+      properties:
+        mLEvent: { $ref: '#/components/schemas/NwdafEvent' }
+
+    NwdafEvent:
+      # TS 29.520 §5.1.6.2.3 (EventSubscription) — analytics event id,
+      # narrowed to the common Rel-19 events.
+      type: string
+      enum:
+        - SLICE_LOAD_LEVEL
+        - NETWORK_PERFORMANCE
+        - NF_LOAD
+        - SERVICE_EXPERIENCE
+        - UE_MOBILITY
+        - UE_COMMUNICATION
+        - QOS_SUSTAINABILITY
+        - ABNORMAL_BEHAVIOUR

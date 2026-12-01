@@ -1,0 +1,135 @@
+# Node-local collection for JSON container stdout. Durable retention remains
+# the responsibility of the collector gateway's environment-specific backend.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-log-agent-config
+  namespace: mmt-5gc
+data:
+  agent.yaml: |
+    extensions:
+      health_check: { endpoint: 0.0.0.0:13133 }
+    receivers:
+      filelog:
+        include: [/var/log/pods/mmt-5gc_*/*/*.log]
+        exclude:
+          - /var/log/pods/mmt-5gc_otel-collector-*/*/*.log
+          - /var/log/pods/mmt-5gc_otel-log-agent-*/*/*.log
+        include_file_path: true
+        start_at: end
+        operators:
+          - type: container
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_mib: 128
+        spike_limit_mib: 32
+      k8sattributes:
+        auth_type: serviceAccount
+        filter:
+          node_from_env_var: K8S_NODE_NAME
+        extract:
+          metadata:
+            - k8s.namespace.name
+            - k8s.pod.name
+            - k8s.pod.uid
+            - k8s.deployment.name
+            - k8s.node.name
+            - container.name
+      batch:
+        send_batch_size: 512
+        timeout: 2s
+    exporters:
+      otlp:
+        endpoint: otel-collector.mmt-5gc.svc.cluster.local:4317
+        tls: { insecure: true }
+        sending_queue: { enabled: true, queue_size: 2048 }
+        retry_on_failure:
+          enabled: true
+          initial_interval: 1s
+          max_interval: 30s
+          max_elapsed_time: 0s
+    service:
+      extensions: [health_check]
+      pipelines:
+        logs:
+          receivers: [filelog]
+          processors: [memory_limiter, k8sattributes, batch]
+          exporters: [otlp]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: otel-log-agent
+  namespace: mmt-5gc
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: mmt-otel-log-agent
+rules:
+  - apiGroups: [""]
+    resources: [pods, namespaces, nodes]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: mmt-otel-log-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: mmt-otel-log-agent
+subjects:
+  - kind: ServiceAccount
+    name: otel-log-agent
+    namespace: mmt-5gc
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: otel-log-agent
+  namespace: mmt-5gc
+spec:
+  selector:
+    matchLabels: { app: otel-log-agent }
+  template:
+    metadata:
+      labels: { app: otel-log-agent }
+    spec:
+      serviceAccountName: otel-log-agent
+      terminationGracePeriodSeconds: 30
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: otel-log-agent
+          image: otel/opentelemetry-collector-contrib:0.110.0
+          args: ["--config=/etc/otelcol/agent.yaml"]
+          env:
+            - name: K8S_NODE_NAME
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+          ports:
+            - { containerPort: 13133, name: health }
+          livenessProbe:
+            httpGet: { path: /, port: health }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 300m, memory: 256Mi }
+          volumeMounts:
+            - { name: config, mountPath: /etc/otelcol, readOnly: true }
+            - { name: podlogs, mountPath: /var/log/pods, readOnly: true }
+      volumes:
+        - name: config
+          configMap: { name: otel-log-agent-config }
+        - name: podlogs
+          hostPath: { path: /var/log/pods, type: Directory }

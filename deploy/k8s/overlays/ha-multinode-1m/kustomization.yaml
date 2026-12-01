@@ -1,0 +1,203 @@
+# Copyright (c) 2026 MakeMyTechnology. All rights reserved.
+#
+# ha-multinode-1m — the 1,000,000-concurrent-call rung.
+#
+# Sized from MEASURED per-call cost (scaling/core/10k-cp/RESULTS-2026-08-19.md),
+# not estimated: SMF 19.84 ms CPU/call, UDSF <=21.67, AMF <=11.77, and
+# 12,446 bytes of RSS per HELD session across the control plane.
+#
+# # THE RATE IS THE KNOB, THE POPULATION IS THE GOAL
+#
+# 1M is a POPULATION. Time-to-population = population / setup rate, and
+# control-plane CPU scales linearly with RATE, not with population. The
+# 680-vCPU plan assumed a 2,000 calls/s attach storm (8 min to 1M). The
+# granted quota is 500, so this overlay targets 1,000 calls/s: ~17 min
+# to 1M, 134 vCPU of control-plane pods, whole fleet 420 vCPU. The rung
+# still proves the population; only the ramp is slower.
+#
+#   NF     cores@1000/s   replicas   vCPU     why that replica count
+#   smf        19.8         8 x 4      32     CPU at 70% utilisation
+#   udsf       21.7         8 x 4      32     CPU at 70% utilisation
+#   amf        11.8         7 x 4      28     LATENCY KNEE, not CPU
+#   others     <1.3         3 x 2       6ea   HA floor; they would be 3 at 10K too
+#
+# THE AMF ROW IS NOT CPU-SIZED. A 4-vCPU AMF replica has a steep latency
+# knee at ~150-225 reg/s (measured: alone at 75/s p95 ~0.5 s; carrying
+# 225/s the SAME pod is at ~4.2 s). CPU alone would say 5 replicas;
+# 1000/150 says 7. Expect elevated registration p95 DURING the ramp
+# anyway — 7 replicas puts each at ~143/s, right at the knee. That is
+# accepted for a population rung, where the goal is 1M held, not SLA
+# during the storm.
+#
+# ALSO: the load must land on those replicas EVENLY. The 8-shard
+# discriminator put 8 shards over 3 AMFs as 3-3-2 and the pods carrying
+# 3 sat at ~4.2 s p95 while the one carrying 2 sat at ~1.2 s. Use a
+# tester shard count that is a MULTIPLE OF 7 for this overlay.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: mmt-5gc
+
+resources:
+  - ../ha-multinode-prod
+
+replicas:
+  - { name: smf,  count: 8 }
+  - { name: udsf, count: 8 }
+  - { name: amf,  count: 7 }
+  # Everything else stays at the ha-multinode-prod count (3). At <1.3
+  # cores each for 1M at 1000/s they are nowhere near binding; raising
+  # them would only consume control-pool vCPU the SMF/UDSF need.
+  #
+  # BUT `replicas:` ALONE IS NOT ENOUGH. ha-multinode ships HPAs with
+  # minReplicas 3, and on a live cluster the HPA is authoritative: it
+  # reconciled amf 7->3 and udsf 8->3 within minutes of deploy, leaving
+  # a 3-AMF core wearing a 1M label. Observed on the first 1M bring-up.
+  # The HPA FLOOR is raised to the 1M sizing below so the two agree.
+
+patches:
+  # ── BLOCKER 0: a rollout that cannot roll ──────────────────────────
+  # base/amf/amf.yaml sets maxSurge 1 / maxUnavailable 0 -- "never drop
+  # below the configured replicas", which is right on a cluster with
+  # spare room. At 1M the control pool is deliberately packed (Guaranteed
+  # QoS, exclusive cpusets, ~132 vCPU of pinned pods on 5 nodes), so
+  # there is no room for an 8th AMF and the surge pod sits Pending with
+  # "Insufficient cpu". maxUnavailable 0 then forbids making room. The
+  # rollout DEADLOCKS.
+  #
+  # Observed live: phase 4 set AMF_OAUTH2=nrf and `rollout status` timed
+  # out with 2 of 7 pods updated. Because AUSF had already been switched
+  # to ENFORCE, the 5 pods still on the old spec had no token and would
+  # have taken 401 on every Nausf call -- 5 of 7 AMFs failing every
+  # registration, on a run that reported "cluster ready".
+  #
+  # Rolling in place needs no spare CPU. One AMF of seven is briefly
+  # down, which the AMF Set tolerates by design.
+  - target: { kind: Deployment, name: amf }
+    patch: |-
+      - op: replace
+        path: /spec/strategy/rollingUpdate
+        value: { maxSurge: 0, maxUnavailable: 1 }
+
+  # ── BLOCKER 1: the UE IP pool ──────────────────────────────────────
+  # /16 = 65,534 addresses. A PDU session needs a UE IP, so at 1M the
+  # rung would die at ~65% population with IPAM exhaustion — presenting
+  # as CreateSMContext failures partway through a run that started
+  # healthy, i.e. looking like an SMF fault rather than a config limit.
+  # /11 = 2,097,150 (2.1x headroom). A /12 fits 1M with 4.9% spare and
+  # leaves nothing for churn or a 1.2M stress case.
+  - target: { kind: ConfigMap, name: smf-config }
+    patch: |-
+      - op: replace
+        path: /data/SMF_UE_CIDR
+        value: 10.0.0.0/11
+
+  # ── BLOCKER 2: the UPF session cap ─────────────────────────────────
+  # 16,384 x 2 UPFs = 32,768, under a thirtieth of the target. Never hit
+  # at 10K (10,000 < 16,384), so it has never failed and appears in no
+  # prior result.
+  #
+  # It is a CONFIG number, not a code limit: upf_dp_set_max_sessions()
+  # is called before init, every table sizes from g_upf_max_sessions
+  # (session pool, rte_hash, QER/session meters, TEID map), and the Go
+  # side auto-scales DPDK memory at ~20 KB/session. 524,288 x 2 UPFs =
+  # 1,048,576 — just over 1M, deliberately, so the fleet stays at 2
+  # dataplane machines within the 500-vCPU quota.
+  #
+  # hugepages MUST rise with it: 524,288 x 20 KB + 64 MB headroom is
+  # ~10.1 GiB. The manifest's 512Mi would leave the UPF unable to
+  # allocate its session pool at init.
+  - target: { kind: ConfigMap, name: upf-config }
+    patch: |-
+      - op: replace
+        path: /data/UPF_MAX_SESSIONS
+        value: "524288"
+      - op: replace
+        path: /data/UPF_DPDK_MEM_MB
+        value: "10304"
+  - target: { kind: Deployment, name: upf }
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/limits/hugepages-2Mi
+        value: 12Gi
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/hugepages-2Mi
+        value: 12Gi
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/limits/memory
+        value: 4Gi
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/memory
+        value: 4Gi
+
+  # ── THE SECOND ANCHOR NEEDS THE MEMORY TOO ─────────────────────────
+  # The block above raises UPF_MAX_SESSIONS to 524,288 through ConfigMap
+  # upf-config, which BOTH anchors consume — but it raises hugepages and
+  # UPF_DPDK_MEM_MB only on Deployment "upf". upf-b is a different
+  # Deployment, and it runs UPF_MODE=socket with
+  # UPF_EAL_EXTRA_ARGS=--no-huge: its tables are NOT hugepage-backed,
+  # they come out of ordinary container memory.
+  #
+  # So it was configured for 524,288 x 20,608 B = ~10.1 GiB of session
+  # tables inside a 4Gi limit. It came up fine, served PFCP for two and
+  # a half hours, and was OOM-killed three times mid-rung, each kill
+  # discarding its entire session table. The pmd anchor beside it — same
+  # session count, hugepages to hold it — ran the same period with zero
+  # restarts. The rung scored 68.9% and looked like a core ceiling.
+  #
+  # 24Gi is deliberate slack over the ~11.1 GiB the guard computes
+  # (tables + 64 MiB EAL headroom + the Go heap ceiling). The node has
+  # 52 GiB allocatable and carries nothing else. cmd/upf now refuses to
+  # start when this does not add up, so a future scale-up fails at boot
+  # naming both knobs instead of OOM-ing hours into a rung.
+  #
+  # CPU 2 -> 4 makes the anchors symmetric. An asymmetric fleet means
+  # the SMF's UPF selection spreads sessions evenly across anchors of
+  # unequal capability, which is its own quiet source of tail latency.
+  - target: { kind: Deployment, name: upf-b }
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/limits/memory
+        value: 24Gi
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/memory
+        value: 24Gi
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/limits/cpu
+        value: "4"
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/cpu
+        value: "4"
+
+  # ── Population memory ──────────────────────────────────────────────
+  # Measured 12,446 B per held session across the control plane, of
+  # which the AMF is 4,313. At 1M over 7 AMF replicas that is ~616
+  # MB/replica of session state on top of ~40 MB idle — inside 2 GiB.
+  # The state tier holds the rest; Valkey gets headroom because the UE
+  # contexts live there and 1M x ~1.4 KB is ~1.4 GB before overhead.
+  - target: { kind: StatefulSet, name: valkey-ha }
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/limits/memory
+        value: 12Gi
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/memory
+        value: 12Gi
+
+  # ── HPA floors == the 1M sizing ─────────────────────────────────────
+  # An HPA's minReplicas overrides a kustomize `replicas:` the moment it
+  # reconciles. Raising the floor (rather than deleting the HPAs) keeps
+  # the burst headroom that makes them useful while making the 1M shape
+  # the resting state rather than something the HPA scales away from.
+  - target: { kind: HorizontalPodAutoscaler, name: smf-hpa }
+    patch: |-
+      - { op: replace, path: /spec/minReplicas, value: 8 }
+      - { op: replace, path: /spec/maxReplicas, value: 12 }
+  - target: { kind: HorizontalPodAutoscaler, name: udsf-hpa }
+    patch: |-
+      - { op: replace, path: /spec/minReplicas, value: 8 }
+      - { op: replace, path: /spec/maxReplicas, value: 12 }
+  - target: { kind: HorizontalPodAutoscaler, name: amf-hpa }
+    patch: |-
+      - { op: replace, path: /spec/minReplicas, value: 7 }
+      - { op: replace, path: /spec/maxReplicas, value: 10 }

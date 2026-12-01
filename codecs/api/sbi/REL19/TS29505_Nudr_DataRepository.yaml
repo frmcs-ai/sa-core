@@ -1,0 +1,608 @@
+# Nudr_DataRepository — UDR data access.
+#
+# LOCAL spec: specs/3gpp/ts_129505v190500p.pdf §5.2 (operations) + §6.1
+# (data model). Phase-1 scope is the AuthenticationSubscription read path
+# only — the UDM hits this to obtain the long-term key material (K, OPc,
+# AMF field, persisted SQN floor).
+
+openapi: 3.0.3
+info:
+  title: Nudr_DataRepository
+  version: "2.2.0-rel19"
+  description: |
+    UDR — Authentication Subscription read (Phase-1).
+  x-spec-source: specs/3gpp/ts_129505v190500p.pdf
+  x-spec-section: "TS 29.505 §5.2 + TS 29.504"
+
+servers:
+  - url: '{apiRoot}/nudr-dr/v2'
+    variables:
+      apiRoot:
+        default: https://example.com
+
+paths:
+
+  /oam/subscription-data/{ueId}/{dataset}:
+    delete:
+      operationId: DeleteProvisionedSubscriptionData
+      summary: Product OAM removal of one owned subscriber dataset
+      description: |
+        Product contract docs/testing/subscriber-fixture-lifecycle.md, not a
+        standardized Nudr operation. Deletes exactly one explicitly named
+        dataset for one SUPI. No wildcard or whole-database deletion exists.
+        The caller must own the fixture and restore any pre-existing record.
+        Existing Nudr read paths verify absence; this operation never removes
+        AMF context, SM policy data, or records belonging to another SUPI.
+      tags: [OAMProvisioning]
+      parameters:
+        - name: ueId
+          in: path
+          required: true
+          schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Supi' }
+        - name: dataset
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [authentication-subscription, am-data, smf-selection-subscription-data, sm-data]
+      responses:
+        '204':
+          description: Dataset absent after deletion; idempotent for an absent record.
+        '400':
+          description: Invalid SUPI or dataset.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        default:
+          description: Deletion was not acknowledged; caller must not report cleanup success.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+  /subscription-data/{ueId}/authentication-data/authentication-subscription:
+    parameters:
+      - name: ueId
+        in: path
+        required: true
+        schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Supi' }
+        description: SUPI per TS 23.003 §2.2A.
+
+    get:
+      operationId: QueryAuthSubsData
+      summary: Read AuthenticationSubscription for a SUPI
+      description: |
+        TS 29.505 §5.2.2.2.2 (QueryAuthSubsData). Returns the
+        AuthenticationSubscription as defined in TS 29.505 §6.1.6.2.7 —
+        the long-term key material backing 5G-AKA. The on-the-wire blob
+        is encrypted at rest in CockroachDB; decryption happens inside the
+        UDR before serialization.
+      tags: [AuthenticationData]
+      responses:
+        "200":
+          description: AuthenticationSubscription (TS 29.505 §6.1.6.2.7).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthenticationSubscription' }
+        "404":
+          description: Unknown SUPI.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        default:
+          description: SBI error.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+    put:
+      operationId: CreateAuthenticationSubscription
+      summary: Provision (upsert) the AuthenticationSubscription for a SUPI
+      description: |
+        OAM provisioning write. 3GPP TS 29.505 §5.2.2.2 defines only
+        GET/PATCH on this resource — creation of the long-term key
+        material is deliberately left to the OAM/provisioning domain
+        (it never transits inter-NF SBI). This PUT is that provisioning
+        surface: the OSS provisioning-gateway (TMF664 north) lands
+        subscriber credentials here. Body is the standard
+        AuthenticationSubscription (TS 29.505 §6.1.6.2.7) — same data
+        model the GET returns; enc* fields are stored verbatim.
+      tags: [AuthenticationData]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AuthenticationSubscription' }
+      responses:
+        "204":
+          description: Provisioned (upsert).
+        "400":
+          description: Malformed AuthenticationSubscription.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        default:
+          description: SBI error.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+    patch:
+      operationId: ModifyAuthentication
+      summary: Update SQN / SoR counter for a SUPI
+      description: |
+        TS 29.505 §5.2.2.2.3. The UDM SQN persister flushes the latest
+        SQN floor here (write-behind from Redis INCRBY) periodically.
+      tags: [AuthenticationData]
+      requestBody:
+        required: true
+        content:
+          application/json-patch+json:
+            schema:
+              type: array
+              items: { $ref: 'TS29510_Nnrf_NFManagement.yaml#/components/schemas/PatchItem' }
+              minItems: 1
+      responses:
+        "204":
+          description: Patched (TS 29.505 §5.2.2.2.3).
+        default:
+          description: SBI error.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+  /subscription-data/{ueId}/{servingPlmnId}/provisioned-data/am-data:
+    parameters:
+      - name: ueId
+        in: path
+        required: true
+        schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Supi' }
+        description: SUPI per TS 23.003 §2.2A.
+      - name: servingPlmnId
+        in: path
+        required: true
+        schema: { type: string }
+        description: Serving PLMN Id (MCC+MNC), TS 29.571 §5.4.2.
+    get:
+      operationId: QueryAmData
+      summary: Read Access and Mobility Subscription Data for a SUPI
+      description: |
+        TS 29.505 §5.2.3 (Access and Mobility Subscription Data). The
+        UDM's SDM service reads this to answer Nudm_SDM_Get. The data
+        model is TS 29.503's AccessAndMobilitySubscriptionData
+        (TS 29.505 reuses the TS 29.503 subscription-data types).
+      tags: [SubscriptionData]
+      responses:
+        "200":
+          description: AccessAndMobilitySubscriptionData.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccessAndMobilitySubscriptionData' }
+        "404":
+          description: Unknown SUPI.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        default:
+          description: SBI error.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+    put:
+      operationId: CreateAmData
+      summary: Provision Access and Mobility Subscription Data for a SUPI
+      description: |
+        TS 29.505 §5.2.2.2 (provisioning write). Operator/BSS provisions
+        the subscriber's AM subscription data. Idempotent upsert.
+      tags: [SubscriptionData]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccessAndMobilitySubscriptionData' }
+      responses:
+        "204":
+          description: Provisioned.
+        default:
+          description: SBI error.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+  /subscription-data/{ueId}/{servingPlmnId}/provisioned-data/smf-selection-subscription-data:
+    parameters:
+      - name: ueId
+        in: path
+        required: true
+        schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Supi' }
+        description: SUPI per TS 23.003 §2.2A.
+      - name: servingPlmnId
+        in: path
+        required: true
+        schema: { type: string }
+        description: Serving PLMN Id (MCC+MNC), TS 29.571 §5.4.2.
+    get:
+      operationId: QuerySmfSelData
+      summary: Read SMF Selection Subscription Data for a SUPI
+      description: |
+        TS 29.505 §5.2.4 (SMF Selection Subscription Data). The UDM's
+        SDM service reads this to answer Nudm_SDM_Get for the SMF.
+      tags: [SubscriptionData]
+      responses:
+        "200":
+          description: SmfSelectionSubscriptionData.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SmfSelectionSubscriptionData' }
+        "404":
+          description: Unknown SUPI.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        default:
+          description: SBI error.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+    put:
+      operationId: CreateSmfSelData
+      summary: Provision SMF Selection Subscription Data for a SUPI
+      description: TS 29.505 §5.2.2.2 (provisioning write). Idempotent upsert.
+      tags: [SubscriptionData]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SmfSelectionSubscriptionData' }
+      responses:
+        "204":
+          description: Provisioned.
+        default:
+          description: SBI error.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+  /subscription-data/{ueId}/context-data/amf-3gpp-access:
+    parameters:
+      - name: ueId
+        in: path
+        required: true
+        schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Supi' }
+        description: SUPI per TS 23.003 §2.2A.
+    get:
+      operationId: QueryAmfContext3gpp
+      summary: Read the AMF (3GPP access) registration context for a SUPI
+      description: |
+        TS 29.505 §5.2.10 (Amf3GppAccessRegistration context data). The
+        UDM's UECM service reads/writes the serving-AMF context here.
+      tags: [ContextData]
+      responses:
+        "200":
+          description: Amf3GppAccessRegistration.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Amf3GppAccessRegistration' }
+        "404":
+          description: No AMF context for this SUPI.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        default:
+          description: SBI error.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+    put:
+      operationId: CreateAmfContext3gpp
+      summary: Store the AMF (3GPP access) registration context for a SUPI
+      description: TS 29.505 §5.2.10. Idempotent upsert.
+      tags: [ContextData]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Amf3GppAccessRegistration' }
+      responses:
+        "204":
+          description: Stored.
+        default:
+          description: SBI error.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+    delete:
+      operationId: DeleteAmfContext3gpp
+      summary: Remove the AMF (3GPP access) registration context for a SUPI
+      description: TS 29.505 §5.2.10. Idempotent.
+      tags: [ContextData]
+      responses:
+        "204":
+          description: Deleted.
+        default:
+          description: SBI error.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+  /subscription-data/{ueId}/{servingPlmnId}/provisioned-data/sm-data:
+    parameters:
+      - name: ueId
+        in: path
+        required: true
+        schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Supi' }
+        description: SUPI per TS 23.003 §2.2A.
+      - name: servingPlmnId
+        in: path
+        required: true
+        schema: { type: string }
+        description: Serving PLMN Id (MCC+MNC), TS 29.571 §5.4.2.
+    get:
+      operationId: QuerySmData
+      summary: Read Session Management Subscription Data for a SUPI
+      description: |
+        TS 29.505 §5.2.5 (Session Management Subscription Data). The UDR
+        stores the per-S-NSSAI/per-DNN session config as opaque JSON
+        (the typed contract lives in Nudm_SDM); the UDM's SDM service
+        forwards it verbatim.
+      tags: [SubscriptionData]
+      responses:
+        "200":
+          description: Array of SessionManagementSubscriptionData.
+          content:
+            application/json:
+              schema: { type: array, items: { type: object } }
+        "404":
+          description: Unknown SUPI.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        default:
+          description: SBI error.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+    put:
+      operationId: CreateSmData
+      summary: Provision Session Management Subscription Data for a SUPI
+      description: TS 29.505 §5.2.5 (provisioning write). Idempotent upsert.
+      tags: [SubscriptionData]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: array, items: { type: object } }
+      responses:
+        "204":
+          description: Provisioned.
+        default:
+          description: SBI error.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+  /policy-data/ues/{ueId}/sm-data:
+    parameters:
+      - name: ueId
+        in: path
+        required: true
+        schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Supi' }
+        description: SUPI of the UE — TS 29.519 §5.2.
+    get:
+      operationId: QuerySmPolicyData
+      summary: Read the SM Policy Data for a SUPI
+      description: |
+        TS 29.519 §5.2.3.3.1 (SM Policy Data retrieval). The PCF reads the
+        operator's per-(S-NSSAI, DNN) SM policy at SM Policy Association
+        establishment (charging method, aggregate GBR caps).
+      tags: [PolicyData]
+      responses:
+        "200":
+          description: The SmPolicyData (TS 29.519 §5.4.2.5).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SmPolicyData' }
+        "404":
+          description: No policy data for the SUPI.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        default:
+          description: SBI error.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+    put:
+      operationId: CreateSmPolicyData
+      summary: Provision the SM Policy Data for a SUPI
+      description: TS 29.519 §5.2 (provisioning write). Idempotent upsert.
+      tags: [PolicyData]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SmPolicyData' }
+      responses:
+        "204":
+          description: Provisioned.
+        default:
+          description: SBI error.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+components:
+  schemas:
+
+    SmPolicyData:
+      # TS 29.519 §5.4.2.5 — SM policy data per S-NSSAI (keyed by the
+      # S-NSSAI string) for all the subscriber's slices.
+      type: object
+      required: [smPolicySnssaiData]
+      properties:
+        smPolicySnssaiData:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/SmPolicySnssaiData' }
+
+    SmPolicySnssaiData:
+      # TS 29.519 §5.4.2.14 — per-slice policy: the S-NSSAI + its
+      # per-DNN policy map.
+      type: object
+      required: [snssai]
+      properties:
+        snssai:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/Snssai'
+        smPolicyDnnData:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/SmPolicyDnnData' }
+
+    SmPolicyDnnData:
+      # TS 29.519 §5.4.2.15 — narrowed to the fields the PCF applies
+      # over its configured default: charging method + aggregate GBR.
+      type: object
+      required: [dnn]
+      properties:
+        dnn:
+          type: string
+          description: DNN (TS 23.003 §9.1).
+        gbrUl:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/BitRate'
+        gbrDl:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/BitRate'
+        online:  { type: boolean }
+        offline: { type: boolean }
+        allowedServices:
+          type: array
+          items: { type: string }
+
+    # Access and Mobility Subscription Data (TS 29.503 §6.1.6.2.4, reused
+    # by TS 29.505 §5.2.3). Defined locally (a mirror of the Nudm_SDM
+    # schema) rather than cross-referenced, to keep the generated
+    # nudr/nudm-sdm packages acyclic — the UDM's SDM service forwards the
+    # UDR's JSON verbatim, so the two identical shapes never need to be
+    # the same Go type.
+    AccessAndMobilitySubscriptionData:
+      type: object
+      properties:
+        subscribedUeAmbr:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/Ambr'
+        nssai:
+          $ref: '#/components/schemas/Nssai'
+
+    Nssai:
+      # TS 29.503 §6.1.6.2.11.
+      type: object
+      properties:
+        defaultSingleNssais:
+          type: array
+          items: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Snssai' }
+        singleNssais:
+          type: array
+          items: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Snssai' }
+
+    # SMF Selection Subscription Data (TS 29.503 §6.1.6.2.6), mirrored
+    # locally for the same acyclic-codegen reason as the AM data above.
+    SmfSelectionSubscriptionData:
+      type: object
+      properties:
+        subscribedSnssaiInfos:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/SnssaiInfo' }
+
+    SnssaiInfo:
+      type: object
+      properties:
+        dnnInfos:
+          type: array
+          items: { $ref: '#/components/schemas/DnnInfo' }
+
+    DnnInfo:
+      type: object
+      required: [dnn]
+      properties:
+        dnn: { type: string }
+        defaultDnnIndicator: { type: boolean }
+
+    # AMF (3GPP access) registration context (TS 29.503 §6.2.6.2.2),
+    # mirrored locally for the same acyclic-codegen reason as above.
+    Amf3GppAccessRegistration:
+      type: object
+      required: [amfInstanceId, deregCallbackUri, guami, ratType]
+      properties:
+        amfInstanceId:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/NfInstanceId'
+        deregCallbackUri:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/Uri'
+        guami:
+          $ref: '#/components/schemas/Guami'
+        ratType:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/RatType'
+        imsVoPs:
+          type: string
+
+    Guami:
+      # TS 29.571 §5.4.4.1.
+      type: object
+      required: [plmnId, amfId]
+      properties:
+        plmnId:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/PlmnId'
+        amfId:
+          type: string
+
+    AuthenticationSubscription:
+      # TS 29.505 §6.1.6.2.7 (Table 6.1.6.2.7-1).
+      type: object
+      required: [authenticationMethod]
+      properties:
+        authenticationMethod:
+          $ref: '#/components/schemas/AuthMethod'
+        encPermanentKey:
+          type: string
+          description: |
+            K (encrypted at rest). TS 35.205 §5 — 128-bit Milenage subscriber
+            key. Plaintext is never serialized to the wire; UDR decrypts
+            before the JSON response.
+        protectionParameterId:
+          type: string
+        sequenceNumber:
+          $ref: '#/components/schemas/SequenceNumber'
+        authenticationManagementField:
+          type: string
+          description: AMF (16 bits hex), TS 33.102 §6.3.2.
+        algorithmId:
+          type: string
+          description: |
+            Milenage cipher selector, TS 35.205 / TS 35.206.
+        encOpcKey:
+          type: string
+          description: OPc (encrypted at rest), TS 35.205 §8.3.
+        encTopcKey:
+          type: string
+        vectorGenerationInHss:
+          type: boolean
+
+    SequenceNumber:
+      # TS 29.505 §6.1.6.2.7 — persisted floor of SQN; the live counter
+      # lives in Redis (atomic INCRBY) and is flushed here.
+      type: object
+      properties:
+        sqnScheme:
+          type: string
+          enum: [GENERAL, NON_TIME_BASED, TIME_BASED]
+          description: TS 33.102 §C.1.
+        sqn:
+          type: string
+          description: 48-bit SQN encoded as hex, TS 33.102 §C.1.
+        lastIndexes:
+          type: object
+          additionalProperties:
+            type: integer
+        indLength:
+          type: integer
+          minimum: 0
+          maximum: 32
+
+    AuthMethod:
+      # TS 29.505 §6.1.6.3.5.
+      type: string
+      enum: ["5G_AKA", "EAP_AKA_PRIME", "EAP_TLS"]

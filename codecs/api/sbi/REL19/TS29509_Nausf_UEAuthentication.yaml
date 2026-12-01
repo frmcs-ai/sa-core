@@ -1,0 +1,211 @@
+# Nausf_UEAuthentication — UE Authentication (AUSF-side).
+#
+# LOCAL spec: specs/3gpp/ts_129509v190500p.pdf §5.2 (operations) + §6.1
+# (data model). Algorithm in TS 33.501 §6.1.3.1 (5G-AKA) / §6.1.3.2
+# (EAP-AKA'). State machine: AUSF holds an AuthCtx per (SUPI, RAND) for ~30s
+# until the UE returns RES*; live in region-local Redis (never crosses
+# regions).
+
+openapi: 3.0.3
+info:
+  title: Nausf_UEAuthentication
+  version: "1.2.0-rel19"
+  description: |
+    AUSF UE Authentication — orchestrates the 5G-AKA challenge / response
+    against UDM, and the SoR-protected delivery of steering data per
+    TS 33.501 §6.14.
+  x-spec-source: specs/3gpp/ts_129509v190500p.pdf
+  x-spec-section: "TS 29.509 §5.2"
+
+servers:
+  - url: '{apiRoot}/nausf-auth/v1'
+    variables:
+      apiRoot:
+        default: https://example.com
+
+paths:
+
+  /ue-authentications:
+    post:
+      operationId: PostUeAuthentications
+      summary: Initiate 5G-AKA / EAP-AKA' authentication
+      description: |
+        TS 29.509 §5.2.2.2.2 (AuthenticationInitiation). AMF sends
+        AuthenticationInfo (SUPI/SUCI + serving-network). AUSF queries the
+        UDM via Nudm_UEAU.GenerateAuthData, picks the AV per TS 33.501
+        §6.1.2, stores the AuthCtx in region-local Redis, and returns the
+        UEAuthenticationCtx with the 5G-AKA challenge to the AMF.
+      tags: [UEAuthentications-Collection]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AuthenticationInfo' }
+      responses:
+        "201":
+          description: UEAuthenticationCtx (TS 29.509 §6.1.5.2.2).
+          headers:
+            Location:
+              schema: { type: string, format: uri }
+              description: Resource URI for the subsequent confirmation PUT.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UEAuthenticationCtx' }
+        "403":
+          description: Authentication failed at UDM.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        default:
+          description: SBI error.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+  /ue-authentications/{authCtxId}/5g-aka-confirmation:
+    parameters:
+      - name: authCtxId
+        in: path
+        required: true
+        schema: { type: string }
+        description: AuthCtx identifier returned by the POST above.
+
+    put:
+      operationId: PutAuthConfirmation
+      summary: Confirm 5G-AKA RES*
+      description: |
+        TS 29.509 §5.2.2.2.3 (5G-AKA Authentication Confirmation). AMF
+        forwards the UE's RES* per TS 33.501 §6.1.3.2.0; AUSF compares
+        against the stored XRES* (HMAC-SHA256-based equality, TS 33.501
+        §6.1.3.2.0 step 7) and persists the outcome to UDM via
+        Nudm_UEAU.ConfirmAuth.
+      tags: [UEAuthentications-5GAkaConfirmation]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConfirmationData' }
+      responses:
+        "200":
+          description: ConfirmationDataResponse (TS 29.509 §6.1.5.2.5).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfirmationDataResponse' }
+        default:
+          description: SBI error.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+components:
+  schemas:
+
+    AuthenticationInfo:
+      # TS 29.509 §6.1.5.2.7 (Table 6.1.5.2.7-1).
+      type: object
+      required: [supiOrSuci, servingNetworkName]
+      properties:
+        supiOrSuci:
+          type: string
+          description: |
+            Either a SUPI (TS 23.003 §2.2A) or a SUCI (TS 23.003 §2.2B).
+        servingNetworkName:
+          type: string
+          description: |
+            SN-Name per TS 33.501 §6.1.1.4 (string used in K_AUSF
+            derivation; the AUSF must echo it to UDM).
+        resynchronizationInfo:
+          $ref: 'TS29503_Nudm_UEAU.yaml#/components/schemas/ResynchronizationInfo'
+        pei:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/Pei'
+        traceData:
+          type: object
+          additionalProperties: true
+
+    UEAuthenticationCtx:
+      # TS 29.509 §6.1.5.2.2.
+      type: object
+      required: [authType, _links]
+      properties:
+        authType:
+          $ref: 'TS29503_Nudm_UEAU.yaml#/components/schemas/AuthType'
+        "5gAuthData":
+          $ref: '#/components/schemas/Av5gAka'
+        eapPayload:
+          type: string
+          format: byte
+          description: |
+            Base64 EAP-Request/AKA'-Challenge (TS 29.509 §6.1.6.2.3 —
+            present when authType is EAP_AKA_PRIME; the AMF relays it to
+            the UE in a NAS EAP message).
+        servingNetworkName:
+          type: string
+        _links:
+          # TS 29.509 §6.1.6.2.3 — HATEOAS link to the confirmation
+          # resource (the AMF must PUT to this URI).
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              href: { type: string, format: uri }
+
+    Av5gAka:
+      # TS 29.509 §6.1.5.2.4 — fields the AMF needs to challenge the UE.
+      type: object
+      required: [rand, hxresStar, autn]
+      properties:
+        rand:
+          type: string
+          format: byte
+        hxresStar:
+          type: string
+          format: byte
+          description: |
+            HRES* (truncated SHA-256), TS 33.501 §6.1.3.2.0 step 5. AMF
+            verifies this prior to forwarding RES* to AUSF, providing a
+            cheap reject path.
+        autn:
+          type: string
+          format: byte
+
+    ConfirmationData:
+      # TS 29.509 §6.1.5.2.5.
+      type: object
+      properties:
+        resStar:
+          type: string
+          format: byte
+          description: 16-octet RES*, TS 33.501 §6.1.3.2.0 (5G-AKA).
+        eapPayload:
+          type: string
+          format: byte
+          description: |
+            Base64 EAP-Response/AKA'-Challenge (EAP-AKA'); the AUSF
+            validates AT_RES + AT_MAC (TS 29.509 §6.1.6.2.6).
+
+    ConfirmationDataResponse:
+      # TS 29.509 §6.1.5.2.6.
+      type: object
+      required: [authResult]
+      properties:
+        authResult:
+          $ref: '#/components/schemas/AuthResult'
+        supi:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/Supi'
+        kseaf:
+          type: string
+          format: byte
+          description: |
+            K_SEAF, base64. TS 33.501 §6.1.3.2.0 step 8 — derived from
+            K_AUSF and SN-Name; consumed by AMF to derive K_AMF.
+        eapPayload:
+          type: string
+          format: byte
+          description: |
+            Base64 EAP-Success / EAP-Failure returned to the AMF for
+            EAP-AKA' (TS 29.509 §6.1.6.2.8).
+
+    AuthResult:
+      # TS 29.509 §6.1.5.3.2.
+      type: string
+      enum: [AUTHENTICATION_SUCCESS, AUTHENTICATION_FAILURE, AUTHENTICATION_ONGOING]

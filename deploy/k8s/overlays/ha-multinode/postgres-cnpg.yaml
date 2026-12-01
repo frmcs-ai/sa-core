@@ -1,0 +1,87 @@
+# Copyright (c) 2026 MakeMyTechnology. All rights reserved.
+#
+# Postgres HA via CloudNativePG — 3 instances (primary + 1 sync + 1
+# async standby) on the state pool, replacing the base single-replica
+# StatefulSet (deleted by the overlay).
+#
+# Requires the CNPG operator (installed by the cluster provisioner:
+# kubectl apply --server-side -f cnpg-<ver>.yaml). The NFs keep their
+# DSN host `postgres.mmt-5gc.svc.cluster.local` — an ExternalName
+# service below CNAMEs it to the CNPG read-write service, which always
+# points at the current primary (failover flips it automatically).
+#
+# postgres-cluster-credentials is the same operator-provisioned
+# kubernetes.io/basic-auth Secret consumed by the single-node base. It is not
+# rendered by this overlay. CNPG refuses to bootstrap when the Secret or either
+# required key is missing; password-bearing values never enter Git.
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: postgres-ha
+  namespace: mmt-5gc
+spec:
+  instances: 3
+
+  # CNPG defaults (shared_buffers 128MB, max_connections 100) do not fit
+  # an 8Gi pod serving 9 NF replicas: 3 SMF x PG_MAX_CONNS 24 + 3 UDR x
+  # 16 + 3 NRF x 10 = 150 client connections alone — the old default
+  # sat 10 connections from "too many clients". Sized to the pod:
+  postgresql:
+    # CNPG OWNS shared_preload_libraries and rejects it inside
+    # `parameters` ("Can't set fixed configuration parameter"); this
+    # dedicated list is the supported way to add one.
+    shared_preload_libraries:
+      - pg_stat_statements
+    parameters:
+      max_connections: "400"
+      shared_buffers: "2GB"          # 25% of the 8Gi limit
+      effective_cache_size: "6GB"
+      work_mem: "16MB"
+      maintenance_work_mem: "256MB"
+      wal_buffers: "64MB"
+      random_page_cost: "1.1"        # gp3 SSD
+      # IPAM's allocation path is index-heavy; keep planner stats fresh
+      # after bulk provisioning.
+      autovacuum_analyze_scale_factor: "0.02"
+      # DB-SIDE PROFILING. Without this there is no way to ask "which
+      # statement is burning the time": the IPAM scan that bound every
+      # SMF replica at ~992% of its SLO had to be inferred from a
+      # saturation gauge and then confirmed by reading Postgres ERROR
+      # logs. One extension turns that into one query, and the overhead
+      # is a few percent on a core whose bottleneck is wait time.
+      pg_stat_statements.max: "5000"
+      pg_stat_statements.track: "top"
+  # Exactly one synchronous standby: a commit is durable on 2 machines
+  # before the NF sees success; the third instance trails async.
+  minSyncReplicas: 1
+  maxSyncReplicas: 1
+
+  bootstrap:
+    initdb:
+      database: mmt_udr
+      owner: mmt
+      secret:
+        name: postgres-cluster-credentials
+      postInitSQL:
+        - CREATE DATABASE mmt_nrf OWNER mmt;
+        - CREATE DATABASE mmt_smf OWNER mmt;
+
+  storage:
+    size: 20Gi
+
+  affinity:
+    nodeSelector:
+      mmt.io/pool: state
+    tolerations:
+      - { key: mmt.io/pool, operator: Equal, value: state, effect: NoSchedule }
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required
+    topologyKey: kubernetes.io/hostname
+
+  resources:
+    requests: { cpu: "1",  memory: 2Gi }
+    limits:   { cpu: "4",  memory: 8Gi }
+# NOTE: the `postgres` DNS name every NF dials is kept by PATCHING the
+# base Service into an ExternalName -> postgres-ha-rw (see the overlay
+# kustomization) — not by re-declaring it here, which would collide.

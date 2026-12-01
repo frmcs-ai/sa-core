@@ -1,0 +1,32 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Dev overlay: single-replica everywhere, smaller resource asks,
+# TCP NGAP (no SCTP kernel module on most dev clusters), MetalLB
+# pool included so a local kind/k3d cluster exposes the LB IP.
+namespace: mmt-5gc
+
+resources:
+  - ../../base
+  - ../../base/amf/metallb
+
+# Knock every NF down to a single replica.
+replicas:
+  - { name: nrf,  count: 1 }
+  - { name: nssf, count: 1 }
+  - { name: udr,  count: 1 }
+  - { name: udm,  count: 1 }
+  - { name: ausf, count: 1 }
+  - { name: udsf, count: 1 }
+  - { name: amf,  count: 1 }
+
+patches:
+  # AMF: TCP framing instead of real SCTP (dev clusters typically
+  # don't have lksctp loaded on the node).
+  - target:
+      kind: ConfigMap
+      name: amf-config
+    patch: |-
+      - op: replace
+        path: /data/AMF_NGAP_TRANSPORT
+        value: tcp

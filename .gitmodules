@@ -1,0 +1,3 @@
+[submodule "libs/dpdk-25.11"]
+	path = libs/dpdk-25.11
+	url = https://github.com/DPDK/dpdk.git

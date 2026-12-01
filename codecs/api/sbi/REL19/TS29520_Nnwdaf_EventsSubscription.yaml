@@ -1,0 +1,490 @@
+# Nnwdaf_EventsSubscription — NWDAF analytics event subscriptions.
+#
+# LOCAL spec: specs/3gpp/ts_129520v190601p.pdf §4.2.2 (operations) +
+# §5.1.6.2 (data model).
+#
+# Scope: the analytics-subscription lifecycle — Subscribe
+# (TS 29.520 §4.2.2.2), update via PUT (§4.2.2.2.3), Unsubscribe
+# (§4.2.2.3), the notification callback the NWDAF POSTs to the
+# consumer's notificationURI (Notify, §4.2.2.4) — including periodic
+# reporting (notificationMethod PERIODIC + repetitionPeriod,
+# §5.1.6.2.3 / §5.1.6.3.3) — and the analytics subscription transfer
+# (Transfer, §4.2.2.5: POST /transfers + PUT/DELETE
+# /transfers/{transferId}, §5.1.3.4 / §5.1.3.5). A NF consumer
+# (PCF/AMF/SMF) subscribes to an analytics event; the NWDAF stores the
+# subscription and notifies on the callback URI whenever it computes a
+# fresh analytic for a subscribed event. The ML / data-management
+# services are separate YAMLs. The notification carries either
+# eventNotifications or the analytics-transfer form
+# (oldSubscriptionId + resourceUri, §5.1.6.2.4 NOTE 1). The
+# subscription lives in UDSF (realm=nwdaf) so any NWDAF replica can
+# serve the Unsubscribe.
+#
+# Every operation and schema carries a "TS 29.520 §x.y" cite so
+# tools/speccheck can confirm the local PDF contains that clause.
+
+openapi: 3.0.3
+info:
+  title: Nnwdaf_EventsSubscription
+  version: "1.4.0-rel19"
+  description: |
+    NWDAF — analytics event subscriptions (TS 29.520 §4.2.2).
+    Hand-curated from the local 3GPP PDF; narrowed to Subscribe +
+    Unsubscribe.
+  x-spec-source: specs/3gpp/ts_129520v190601p.pdf
+  x-spec-section: "TS 29.520 §4.2.2"
+
+servers:
+  - url: '{apiRoot}/nnwdaf-eventssubscription/v1'
+    variables:
+      apiRoot:
+        default: https://example.com
+        description: TS 29.501 §6.1 — apiRoot.
+
+paths:
+
+  /subscriptions:
+    post:
+      operationId: CreateNWDAFEventsSubscription
+      summary: Subscribe to NWDAF analytics event notifications
+      description: |
+        TS 29.520 §4.2.2.2 (Nnwdaf_EventsSubscription_Subscribe). The
+        consumer posts the events it wants analytics for; the NWDAF
+        creates the subscription resource.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NnwdafEventsSubscription' }
+      responses:
+        '201':
+          description: |
+            TS 29.520 §4.2.2.2 — subscription created. Location carries
+            {apiRoot}/nnwdaf-eventssubscription/v1/subscriptions/{subscriptionId}.
+          headers:
+            Location:
+              required: true
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NnwdafEventsSubscription' }
+        '400':
+          description: Bad request (TS 29.520 §6.1).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '500':
+          description: Internal error (TS 29.520 §6.1).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+      callbacks:
+        myNotification:
+          '{request.body#/notificationURI}':
+            post:
+              operationId: NotifyNWDAFEvents
+              summary: NWDAF analytics event notification
+              description: |
+                TS 29.520 §4.2.2.4 (Nnwdaf_EventsSubscription_Notify).
+                The NWDAF POSTs an NnwdafEventsSubscriptionNotification
+                to the notificationURI received at subscription time,
+                whenever a fresh analytic is available for a subscribed
+                event.
+              requestBody:
+                required: true
+                content:
+                  application/json:
+                    schema: { $ref: '#/components/schemas/NnwdafEventsSubscriptionNotification' }
+              responses:
+                '204':
+                  description: |
+                    TS 29.520 §4.2.2.4.2 — the consumer stored the
+                    notification.
+
+  /subscriptions/{subscriptionId}:
+    put:
+      operationId: UpdateNWDAFEventsSubscription
+      summary: Update an NWDAF analytics event subscription
+      description: |
+        TS 29.520 §4.2.2.2.3 (subscription update via the Subscribe
+        service operation). The consumer PUTs a full replacement
+        NnwdafEventsSubscription; the NWDAF updates and stores the
+        subscription (e.g. a new notificationURI, §4.2.2.2.3 NOTE 1).
+      parameters:
+        - name: subscriptionId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NnwdafEventsSubscription' }
+      responses:
+        '200':
+          description: |
+            TS 29.520 §4.2.2.2.3 — subscription updated; body carries
+            the updated representation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NnwdafEventsSubscription' }
+        '400':
+          description: Bad request (TS 29.520 §6.1).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '404':
+          description: Unknown subscriptionId (TS 29.520 §6.1).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '500':
+          description: Internal error (TS 29.520 §6.1).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+    delete:
+      operationId: DeleteNWDAFEventsSubscription
+      summary: Unsubscribe from NWDAF analytics event notifications
+      description: |
+        TS 29.520 §4.2.2.3 (Nnwdaf_EventsSubscription_Unsubscribe). The
+        consumer deletes the subscription resource.
+      parameters:
+        - name: subscriptionId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204':
+          description: TS 29.520 §4.2.2.3 — subscription deleted.
+        '404':
+          description: Unknown subscriptionId (TS 29.520 §6.1).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '500':
+          description: Internal error (TS 29.520 §6.1).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+  /transfers:
+    post:
+      operationId: CreateNWDAFEventSubscriptionTransfer
+      summary: Request an analytics subscription transfer
+      description: |
+        TS 29.520 §4.2.2.5.2 (Nnwdaf_EventsSubscription_Transfer) on
+        the "NWDAF Event Subscription Transfers" resource (§5.1.3.4).
+        transReqType PREPARE creates an Individual NWDAF Event
+        Subscription Transfer resource (201); transReqType TRANSFER
+        executes the transfer — this NWDAF adopts the subscription(s)
+        — and answers 204.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AnalyticsSubscriptionsTransfer' }
+      responses:
+        '201':
+          description: |
+            TS 29.520 §4.2.2.5.2 — Individual NWDAF Event Subscription
+            Transfer resource created (transfer preparation). Location
+            carries
+            {apiRoot}/nnwdaf-eventssubscription/v1/transfers/{transferId}.
+          headers:
+            Location:
+              required: true
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalyticsSubscriptionsTransfer' }
+        '204':
+          description: |
+            TS 29.520 §4.2.2.5.2 — transfer executed (transReqType
+            TRANSFER accepted for all analytics events).
+        '400':
+          description: Bad request (TS 29.520 §6.1).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '500':
+          description: Internal error (TS 29.520 §6.1).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+  /transfers/{transferId}:
+    put:
+      operationId: UpdateNWDAFEventSubscriptionTransfer
+      summary: Update a request for an analytics subscription transfer
+      description: |
+        TS 29.520 §4.2.2.5.3 on the "Individual NWDAF Event
+        Subscription Transfer" resource (§5.1.3.5). PREPARE updates the
+        stored transfer request; TRANSFER executes it and removes the
+        resource. Both answer 204 (the 200-with-body variant only
+        exists for the PartialAnalyticsSubTransfer feature, which is
+        not supported here).
+      parameters:
+        - name: transferId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AnalyticsSubscriptionsTransfer' }
+      responses:
+        '204':
+          description: |
+            TS 29.520 §4.2.2.5.3 — transfer request updated (PREPARE)
+            or executed and removed (TRANSFER).
+        '400':
+          description: Bad request (TS 29.520 §6.1).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '404':
+          description: Unknown transferId (TS 29.520 §6.1).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '500':
+          description: Internal error (TS 29.520 §6.1).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+    delete:
+      operationId: DeleteNWDAFEventSubscriptionTransfer
+      summary: Cancel a request for an analytics subscription transfer
+      description: |
+        TS 29.520 §4.2.2.5.4 — the NF service consumer cancels a
+        prepared analytics subscription transfer; the NWDAF removes the
+        Individual NWDAF Event Subscription Transfer resource.
+      parameters:
+        - name: transferId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204':
+          description: TS 29.520 §4.2.2.5.4 — transfer request removed.
+        '404':
+          description: Unknown transferId (TS 29.520 §6.1).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '500':
+          description: Internal error (TS 29.520 §6.1).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+components:
+  schemas:
+
+    NnwdafEventsSubscription:
+      # TS 29.520 §5.1.6.2.2 — narrowed to the mandatory subscription
+      # core plus prevSub (the previous-subscription info used by the
+      # analytics transfer procedures, §4.2.2.5).
+      type: object
+      required: [eventSubscriptions, notificationURI]
+      properties:
+        eventSubscriptions:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/EventSubscription' }
+        notificationURI: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Uri' }
+        prevSub:         { $ref: '#/components/schemas/PrevSubInfo' }
+        suppFeat:        { $ref: 'TS29571_CommonData.yaml#/components/schemas/SupportedFeatures' }
+
+    EventSubscription:
+      # TS 29.520 §5.1.6.2.3 — narrowed to the requested analytics
+      # event, the notification method with its repetition period
+      # (periodic reporting), and the nfTypes/snssais subject filters
+      # the periodic computation runs against. The extraReportReq
+      # (EventReportingRequirement, §5.1.6.2.7 — e.g. offsetPeriod) and
+      # the evtReq/ReportingInformation override (§4.2.2.2.2 NOTE 1)
+      # are out of scope.
+      type: object
+      required: [event]
+      properties:
+        event: { $ref: '#/components/schemas/NwdafEvent' }
+        notificationMethod: { $ref: '#/components/schemas/NotificationMethod' }
+        repetitionPeriod:
+          type: integer
+          minimum: 1
+          description: >
+            Repetition period in seconds (DurationSec). Shall be
+            supplied for notification method "PERIODIC"
+            (TS 29.520 §5.1.6.2.3).
+        nfTypes:
+          type: array
+          minItems: 1
+          items: { type: string }
+          description: >
+            NF types to which the subscription applies
+            (TS 29.520 §5.1.6.2.3; array(NFType) narrowed to strings,
+            matching NfLoadLevelInformation.nfType).
+        snssais:
+          type: array
+          minItems: 1
+          items: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Snssai' }
+          description: >
+            Identification(s) of network slice(s) to which the
+            subscription applies (TS 29.520 §5.1.6.2.3).
+
+    NotificationMethod:
+      # TS 29.520 §5.1.6.3.3 — PERIODIC notifies every
+      # repetitionPeriod; THRESHOLD (the default when omitted,
+      # §5.1.6.2.3 NOTE 2) is the event-triggered behaviour.
+      type: string
+      enum:
+        - PERIODIC
+        - THRESHOLD
+
+    PrevSubInfo:
+      # TS 29.520 §5.1.6.2.68 — narrowed to the previous subscription
+      # identity the analytics transfer needs (subscriptionId is the
+      # only mandatory attribute; producerId kept for traceability).
+      type: object
+      required: [subscriptionId]
+      properties:
+        subscriptionId:
+          type: string
+          description: >
+            The identifier of the specific analytics subscription
+            (TS 29.520 §5.1.6.2.68).
+        producerId: { $ref: 'TS29571_CommonData.yaml#/components/schemas/NfInstanceId' }
+
+    AnalyticsSubscriptionsTransfer:
+      # TS 29.520 §5.1.6.2.40 — narrowed to subsTransInfos; the
+      # failTransEventReports attribute only applies to the
+      # PartialAnalyticsSubTransfer feature, which is not supported.
+      type: object
+      required: [subsTransInfos]
+      properties:
+        subsTransInfos:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/SubscriptionTransferInfo' }
+
+    SubscriptionTransferInfo:
+      # TS 29.520 §5.1.6.2.41 — narrowed to the mandatory attributes
+      # (transReqType, nwdafEvSub, consumerId); the optional
+      # contextId/sourceNfIds/sourceSetIds/modelInfo data-source hints
+      # are out of scope. Per the table NOTE, nwdafEvSub shall contain
+      # the notificationURI attribute.
+      type: object
+      required: [transReqType, nwdafEvSub, consumerId]
+      properties:
+        transReqType: { $ref: '#/components/schemas/TransferRequestType' }
+        nwdafEvSub:   { $ref: '#/components/schemas/NnwdafEventsSubscription' }
+        consumerId:   { $ref: 'TS29571_CommonData.yaml#/components/schemas/NfInstanceId' }
+
+    TransferRequestType:
+      # TS 29.520 §5.1.6.3.17 — PREPARE is transfer preparation,
+      # TRANSFER is transfer execution.
+      type: string
+      enum:
+        - PREPARE
+        - TRANSFER
+
+    NwdafEvent:
+      # TS 29.520 §5.1.6.2.3 (EventSubscription) — analytics event id,
+      # narrowed to the common Rel-19 events.
+      type: string
+      enum:
+        - SLICE_LOAD_LEVEL
+        - NETWORK_PERFORMANCE
+        - NF_LOAD
+        - SERVICE_EXPERIENCE
+        - UE_MOBILITY
+        - UE_COMMUNICATION
+        - QOS_SUSTAINABILITY
+        - ABNORMAL_BEHAVIOUR
+
+    NnwdafEventsSubscriptionNotification:
+      # TS 29.520 §5.1.6.2.4 — either the eventNotifications form or
+      # the resourceUri/oldSubscriptionId analytics-transfer form
+      # (§5.1.6.2.4 NOTE 1: exactly one of the two shall be provided;
+      # the transfer form announces the subscription the target NWDAF
+      # created during a §4.2.2.5 transfer execution).
+      type: object
+      required: [subscriptionId]
+      properties:
+        subscriptionId:
+          type: string
+          description: >
+            String identifying the subscription this notification is
+            for (TS 29.520 §5.1.6.2.4). For the transfer form it is
+            the last segment of resourceUri (§5.1.6.2.4 NOTE 2).
+        eventNotifications:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/EventNotification' }
+        oldSubscriptionId:
+          type: string
+          description: >
+            Subscription ID which was allocated by the source NWDAF
+            (TS 29.520 §5.1.6.2.4) — present when informing the
+            consumer of the new subscription ID assigned by the target
+            NWDAF in the analytics transfer procedure.
+        resourceUri:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/Uri'
+
+    EventNotification:
+      # TS 29.520 §5.1.6.2.5 — narrowed to the analytics events this
+      # NWDAF computes: nfLoadLevelInfos (NF_LOAD, §4.2.2.4.2 i) and
+      # sliceLoadLevelInfo (SLICE_LOAD_LEVEL, §4.2.2.4.2 b), plus the
+      # generation/validity timestamps.
+      type: object
+      required: [event]
+      properties:
+        event:        { $ref: '#/components/schemas/NwdafEvent' }
+        start:        { $ref: 'TS29571_CommonData.yaml#/components/schemas/DateTime' }
+        expiry:       { $ref: 'TS29571_CommonData.yaml#/components/schemas/DateTime' }
+        timeStampGen: { $ref: 'TS29571_CommonData.yaml#/components/schemas/DateTime' }
+        nfLoadLevelInfos:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/NfLoadLevelInformation' }
+        sliceLoadLevelInfo: { $ref: '#/components/schemas/SliceLoadLevelInformation' }
+
+    NfLoadLevelInformation:
+      # TS 29.520 §5.1.6.2.31 — narrowed to what this NWDAF's per-NF-type
+      # load analytic carries. The spec marks nfInstanceId "M"; this
+      # NWDAF aggregates load per NF *type* over many instances, so the
+      # narrowed model keeps nfInstanceId optional and fills it with a
+      # reporting instance when the collected samples carry one.
+      type: object
+      required: [nfType]
+      properties:
+        nfType:
+          type: string
+          description: Type of the NF instance (TS 29.520 §5.1.6.2.31).
+        nfInstanceId: { $ref: 'TS29571_CommonData.yaml#/components/schemas/NfInstanceId' }
+        nfLoadLevelAverage:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Average load information (TS 29.520 §5.1.6.2.31).
+        confidence:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/Uinteger'
+        snssai: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Snssai' }
+
+    SliceLoadLevelInformation:
+      # TS 29.520 §5.1.6.2.6 — load level per network slice.
+      type: object
+      required: [loadLevelInformation, snssais]
+      properties:
+        loadLevelInformation: { $ref: '#/components/schemas/LoadLevelInformation' }
+        snssais:
+          type: array
+          minItems: 1
+          items: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Snssai' }
+
+    LoadLevelInformation:
+      # TS 29.520 §5.1.6.3.2 — simple type: load level of the network
+      # slice (integer).
+      type: integer

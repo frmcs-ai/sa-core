@@ -1,0 +1,317 @@
+# Nudm_UEContextManagement — UE Context Management service (UDM-side).
+#
+# LOCAL spec: specs/3gpp/ts_129503v190600p.pdf §5.3 (operations) + §6.2
+# (data model). Tracks which AMF/SMSF serves each UE so the network can
+# route Namf_Communication / MT-SMS and drive the §5.3.2.3
+# DeregistrationNotification when a second AMF claims the same UE or the
+# UDM itself initiates a network deregistration.
+#
+# Scope: the 3GPP-access AMF registration the AMF drives at registration
+# (TS 23.502 §4.2.2.2.2 step 14) and the 3GPP-access SMSF registration
+# the SMSF drives at SMS activation (TS 23.502 §4.13.3.1):
+#   PUT    .../registrations/amf-3gpp-access    Registration (§5.3.2.2.2)
+#   GET    .../registrations/amf-3gpp-access    Get          (§5.3.2.5.2)
+#   PATCH  .../registrations/amf-3gpp-access    AMF purge (§5.3.2.4.2)
+#   PUT    .../registrations/smsf-3gpp-access   Registration (§5.3.2.2.5)
+#   GET    .../registrations/smsf-3gpp-access   Get          (§5.3.2.5.5)
+#   DELETE .../registrations/smsf-3gpp-access   Deregistration (§5.3.2.4.5)
+# The DeregistrationNotification (§5.3.2.3.2) is a UDM→consumer push to
+# the deregCallbackUri received at registration: sent on takeover (a new
+# AMF registers over an old one) and on UDM/operator-initiated network
+# deregistration (e.g. subscription withdrawn). Modelled as the callback
+# on the AMF Registration operation, mirroring the 3GPP OpenAPI shape.
+
+openapi: 3.0.3
+info:
+  title: Nudm_UECM
+  version: "1.2.0-rel19"
+  description: |
+    UDM UE Context Management — AMF + SMSF (3GPP access) registration
+    tracking.
+  x-spec-source: specs/3gpp/ts_129503v190600p.pdf
+  x-spec-section: "TS 29.503 §5.3"
+
+servers:
+  - url: '{apiRoot}/nudm-uecm/v1'
+    variables:
+      apiRoot:
+        default: https://example.com
+
+paths:
+
+  /{ueId}/registrations/amf-3gpp-access:
+    parameters:
+      - name: ueId
+        in: path
+        required: true
+        schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Supi' }
+        description: SUPI per TS 23.003 §2.2A.
+    put:
+      operationId: Registration
+      summary: Register the serving AMF for a UE (3GPP access)
+      description: |
+        TS 29.503 §5.3.2.2.2 (AMF registration for 3GPP access). The AMF
+        registers itself as the serving AMF for the UE after primary
+        authentication. If a different AMF was already registered, the
+        UDM sends a DeregistrationNotification (§5.3.2.3.2) to that
+        AMF's deregCallbackUri so it releases its UE context.
+      tags: [UEContextManagement]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Amf3GppAccessRegistration' }
+      responses:
+        "201":
+          description: Registration created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Amf3GppAccessRegistration' }
+        "204":
+          description: Registration updated (same AMF).
+        default:
+          description: SBI error.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+      callbacks:
+        deregistrationNotification:
+          '{request.body#/deregCallbackUri}':
+            post:
+              operationId: DeregistrationNotify
+              summary: UDM initiated NF Deregistration push
+              description: |
+                TS 29.503 §5.3.2.3.2 — the UDM POSTs DeregistrationData
+                to the deregCallbackUri received at registration.
+              requestBody:
+                required: true
+                content:
+                  application/json:
+                    schema: { $ref: '#/components/schemas/DeregistrationData' }
+              responses:
+                "204":
+                  description: Notification consumed.
+                default:
+                  description: SBI error.
+                  content:
+                    application/problem+json:
+                      schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+    get:
+      operationId: GetAmf3gppAccess
+      summary: Read the serving AMF registration for a UE
+      description: TS 29.503 §5.3.2.5.2 (Get).
+      tags: [UEContextManagement]
+      responses:
+        "200":
+          description: Amf3GppAccessRegistration.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Amf3GppAccessRegistration' }
+        "404":
+          description: No AMF currently serves this UE.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        default:
+          description: SBI error.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+    patch:
+      operationId: Update3GppRegistration
+      summary: Update the AMF registration for 3GPP access
+      description: |
+        TS 29.503 §5.3.2.4.2 (AMF deregistration for 3GPP access). The
+        AMF supplies its GUAMI and sets purgeFlag to true. The UDM
+        validates the GUAMI and sets the flag in the retained
+        Amf3GppAccessRegistration resource.
+      tags: [UEContextManagement]
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: '#/components/schemas/Amf3GppAccessRegistrationModification' }
+      responses:
+        "204":
+          description: Purge flag set in the retained AMF registration.
+        "400":
+          description: The narrowed implementation received no true purgeFlag.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        "403":
+          description: The supplied GUAMI does not match the stored AMF registration.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        "404":
+          description: No AMF registration exists for the UE.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        "415":
+          description: The request is not application/merge-patch+json.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        default:
+          description: SBI error.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+  /{ueId}/registrations/smsf-3gpp-access:
+    parameters:
+      - name: ueId
+        in: path
+        required: true
+        schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Supi' }
+        description: SUPI per TS 23.003 §2.2A.
+    put:
+      operationId: SmsfRegistration3GppAccess
+      summary: Register the serving SMSF for a UE (3GPP access)
+      description: |
+        TS 29.503 §5.3.2.2.5 (SMSF Registration for 3GPP Access). The
+        SMSF creates or updates its registration for the UE at SMS
+        activation; the UDM answers 201 (created) or 200 (updated) with
+        the SmsfRegistration representation.
+      tags: [UEContextManagement]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SmsfRegistration' }
+      responses:
+        "201":
+          description: Registration created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SmsfRegistration' }
+        "200":
+          description: Registration updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SmsfRegistration' }
+        default:
+          description: SBI error.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+    get:
+      operationId: GetSmsf3gppAccess
+      summary: Read the serving SMSF registration for a UE
+      description: TS 29.503 §5.3.2.5.5 (SmsfRegistration Information Retrieval for 3GPP Access).
+      tags: [UEContextManagement]
+      responses:
+        "200":
+          description: SmsfRegistration.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SmsfRegistration' }
+        "404":
+          description: No SMSF currently serves this UE.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        default:
+          description: SBI error.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+    delete:
+      operationId: SmsfDeregistration3GppAccess
+      summary: Deregister the serving SMSF for a UE (3GPP access)
+      description: |
+        TS 29.503 §5.3.2.4.5 (SMSF Deregistration for 3GPP Access).
+        Idempotent — deregistering a UE with no current SMSF is a no-op.
+      tags: [UEContextManagement]
+      responses:
+        "204":
+          description: Deregistered.
+        default:
+          description: SBI error.
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+components:
+  schemas:
+
+    Amf3GppAccessRegistration:
+      # TS 29.503 §6.2.6.2.2 (Table 6.2.6.2.2-1), narrowed to the
+      # attributes the tracking + dereg-notification path needs.
+      type: object
+      required: [amfInstanceId, deregCallbackUri, guami, ratType]
+      properties:
+        amfInstanceId:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/NfInstanceId'
+        deregCallbackUri:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/Uri'
+        guami:
+          $ref: '#/components/schemas/Guami'
+        ratType:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/RatType'
+        purgeFlag:
+          type: boolean
+          description: TS 29.503 §6.2.6.3.2 indication that the AMF has deregistered.
+        imsVoPs:
+          type: string
+          enum: [HOMOGENEOUS_SUPPORT, HOMOGENEOUS_NON_SUPPORT, NON_HOMOGENEOUS_OR_UNKNOWN]
+
+    Amf3GppAccessRegistrationModification:
+      # TS 29.503 §6.2.6.2.7. The full standardized type also carries
+      # other mutable AMF-registration attributes; this service slice
+      # narrows PATCH to the §5.3.2.4.2 deregistration operation.
+      type: object
+      required: [guami]
+      properties:
+        guami:
+          $ref: '#/components/schemas/Guami'
+        purgeFlag:
+          type: boolean
+          description: Shall be present with value true for AMF deregistration.
+
+    Guami:
+      # TS 29.571 §5.4.4.1 — Globally Unique AMF Identifier.
+      type: object
+      required: [plmnId, amfId]
+      properties:
+        plmnId:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/PlmnId'
+        amfId:
+          type: string
+          description: AMF Identifier (RegionId+SetId+Pointer), TS 23.003 §2.10.1.
+
+    SmsfRegistration:
+      # TS 29.503 §6.2.6.2.6 (Table 6.2.6.2.6-1), narrowed: mandatory
+      # smsfInstanceId + plmnId plus the conditional attributes this
+      # core exercises (SMSF set, SBI MT-SM support, registration time).
+      type: object
+      required: [smsfInstanceId, plmnId]
+      properties:
+        smsfInstanceId:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/NfInstanceId'
+        plmnId:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/PlmnId'
+        smsfSetId:
+          type: string
+          description: NF Set ID of the SMSF Set (present when the SMSF belongs to a set).
+        smsfSbiSupInd:
+          type: boolean
+          description: SBI-based MT SM transmit support indication.
+        registrationTime:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/DateTime'
+
+    DeregistrationData:
+      # TS 29.503 §6.2.6.2.5 — the DeregistrationNotification body.
+      # deregReason values from the §6.2.6.3.3 DeregistrationReason
+      # enumeration (UDM→AMF subset); accessType "shall be present in
+      # Deregistration Notifications sent to the AMF" (§6.2.6.2.5).
+      type: object
+      required: [deregReason]
+      properties:
+        deregReason:
+          type: string
+          enum: [UE_INITIAL_REGISTRATION, UE_REGISTRATION_AREA_CHANGE, SUBSCRIPTION_WITHDRAWN, "5GS_TO_EPS_MOBILITY", "5GS_TO_EPS_MOBILITY_UE_INITIAL_REGISTRATION", REREGISTRATION_REQUIRED, OPERATOR_DETERMINED_BARRING]
+        accessType:
+          $ref: 'TS29571_CommonData.yaml#/components/schemas/AccessType'

@@ -1,0 +1,102 @@
+/* Copyright (c) 2026 MakeMyTechnology. All rights reserved. */
+/* FRMCS theme layer for the OAM console — restyles the Bootstrap 5.3
+   SPA to the frmcs.ai brand (dark, cyan/green/purple) by overriding the
+   --bs-* design tokens plus a few component-polish rules. Non-invasive:
+   no markup or JS changes required; load it AFTER app.css. */
+
+/* ── Bootstrap dark theme → FRMCS palette ──────────────────────────── */
+[data-bs-theme="dark"] {
+  --bs-body-bg: #080b11;
+  --bs-body-bg-rgb: 8,11,17;
+  --bs-body-color: #e3ecf6;
+  --bs-body-color-rgb: 227,236,246;
+  --bs-emphasis-color: #ffffff;
+
+  --bs-secondary-bg: #0e1622;
+  --bs-secondary-bg-rgb: 14,22,34;
+  --bs-secondary-color: #aab8ca;
+  --bs-secondary-color-rgb: 170,184,202;
+  --bs-tertiary-bg: #0b1018;
+  --bs-tertiary-bg-rgb: 11,16,24;
+  --bs-tertiary-color: #71829a;
+
+  --bs-border-color: #1d2a3b;
+  --bs-border-color-translucent: rgba(255,255,255,.08);
+
+  --bs-primary: #00e5ff;   --bs-primary-rgb: 0,229,255;
+  --bs-primary-text-emphasis: #66f0ff;
+  --bs-primary-bg-subtle: #06222b;
+  --bs-primary-border-subtle: #0b4a58;
+  --bs-info: #00e5ff;      --bs-info-rgb: 0,229,255;
+  --bs-success: #2dff9e;   --bs-success-rgb: 45,255,158;
+  --bs-success-text-emphasis: #7cffc4;
+  --bs-warning: #ffb02d;   --bs-warning-rgb: 255,176,45;
+  --bs-danger: #ff4c5b;    --bs-danger-rgb: 255,76,91;
+  --bs-danger-text-emphasis: #ff8b95;
+
+  --bs-link-color: #00e5ff; --bs-link-color-rgb: 0,229,255;
+  --bs-link-hover-color: #66f0ff;
+
+  --bs-card-bg: #121a26;
+  --bs-card-border-color: #1d2a3b;
+  --bs-border-radius: .7rem;
+  --bs-border-radius-sm: .5rem;
+
+  /* the OAM app.css hooks */
+  --app-nav: linear-gradient(180deg, #0b1018, #080b11);
+  --app-accent: #00e5ff;
+}
+
+/* subtle brand glows behind the console */
+[data-bs-theme="dark"] body {
+  background-image:
+    radial-gradient(1100px 560px at 82% -12%, rgba(177,76,255,.10), transparent 60%),
+    radial-gradient(820px 460px at -8% 8%, rgba(0,229,255,.08), transparent 55%);
+  background-attachment: fixed;
+}
+
+/* ── Component polish ──────────────────────────────────────────────── */
+[data-bs-theme="dark"] .app-navbar {
+  border-bottom: 1px solid var(--bs-border-color);
+  box-shadow: 0 1px 0 rgba(255,255,255,.03);
+}
+[data-bs-theme="dark"] .app-sidebar { background: #0b1018; }
+[data-bs-theme="dark"] .app-detail  { background: #080b11; }
+
+/* sidebar block items — cyan active accent + hover */
+[data-bs-theme="dark"] .blk:hover { background: rgba(255,255,255,.03); }
+[data-bs-theme="dark"] .blk.active {
+  border-left-color: var(--bs-primary);
+  background: linear-gradient(90deg, rgba(0,229,255,.13), rgba(0,229,255,.02));
+}
+[data-bs-theme="dark"] .grp-hdr { color: #71829a; }
+
+/* cards get a faint top-light gradient + soft shadow */
+[data-bs-theme="dark"] .card {
+  background-image: linear-gradient(180deg, rgba(255,255,255,.02), transparent 40%);
+  box-shadow: 0 10px 34px rgba(0,0,0,.4);
+}
+
+/* primary buttons → cyan gradient with dark text */
+[data-bs-theme="dark"] .btn-primary {
+  --bs-btn-bg: #0bb6cf; --bs-btn-border-color: #0bb6cf; --bs-btn-color: #04141a;
+  --bs-btn-hover-bg: #00e5ff; --bs-btn-hover-border-color: #00e5ff; --bs-btn-hover-color: #04141a;
+  --bs-btn-active-bg: #00cfe6; --bs-btn-active-color: #04141a;
+}
+[data-bs-theme="dark"] .btn-outline-light { --bs-btn-border-color: #24344a; }
+[data-bs-theme="dark"] .btn-outline-light:hover { --bs-btn-hover-bg: rgba(0,229,255,.1); --bs-btn-hover-border-color: #00e5ff; }
+
+/* form controls */
+[data-bs-theme="dark"] .form-control, [data-bs-theme="dark"] .input-group-text {
+  background: #0e1622; border-color: #1d2a3b; color: #e3ecf6;
+}
+[data-bs-theme="dark"] .form-control:focus {
+  border-color: #00e5ff; box-shadow: 0 0 0 .2rem rgba(0,229,255,.15);
+}
+
+/* KPI / spec-anchor small text + focus ring accent */
+[data-bs-theme="dark"] .text-info { color: #00e5ff !important; }
+[data-bs-theme="dark"] .spinner-border { color: #00e5ff; }
+
+/* brand mark spacing */
+[data-bs-theme="dark"] .navbar-brand .frmcs-mark { width: 22px; height: 22px; }

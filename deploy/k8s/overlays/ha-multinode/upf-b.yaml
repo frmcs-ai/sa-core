@@ -1,0 +1,149 @@
+# upf-b — the SECOND UPF of the active-active fleet (Phase 2).
+#
+# The base `upf` (overlay: vfio real-NIC PMD on a dedicated c6in) becomes
+# fleet member "upf-a"; this is the independent second anchor. It runs in
+# SOCKET mode (no hugepages/vfio) so it schedules on an ordinary worker
+# with zero extra infrastructure — a genuinely separate UPF process, its
+# own N4 endpoint, its own NRF profile, and a DISJOINT UE-IP carve-out
+# (10.45.128.0/17 vs upf-a's 10.45.0.0/17). The SMF discovers both from
+# the NRF and steers sessions across them active-active.
+#
+# PLACEMENT — production posture: every UPF anchor is a DATAPLANE
+# machine, never a control/state worker. upf-b is pinned to the
+# mmt.io/pool=upf pool with a hard anti-affinity from upf-a, so it lands
+# on the SECOND UPF node (multinode/run.sh launches FRMCS_UPF_NODES=2).
+# It shares no CPU with the SMF/AMF — a UPF on the control pool
+# contaminates both the user-plane and the control-plane readings.
+# Still socket mode (no vfio ENI on the second node yet — the PMD
+# follow-on is the second dataplane ENI + on-node upf-nic prep).
+#
+# imagePullPolicy/tag: applied raw (not via the cluster kustomize image
+# rewrite), so run.sh `phase2` runs `kubectl set image` after apply to
+# point the container at the builder registry + the per-run IMG_TAG.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: upf-b-config
+  namespace: mmt-5gc
+data:
+  UPF_N4_ADDR: ":8805"
+  UPF_PROBE_ADDR: ":8081"
+  # Socket/TUN dataplane — no DPDK hugepages, schedules anywhere.
+  UPF_MODE: "socket"
+  # 16384: keep in step with upf-a — SMF steering is not guaranteed to
+  # split 10k sessions evenly, so each anchor must hold the full rung.
+  UPF_MAX_SESSIONS: "16384"
+  # Socket mode still initializes DPDK (rte_hash + rte_meter — the
+  # pure-Go fallback was removed as a vacuous-PASS footgun), and this
+  # anchor schedules on ANY node, none of which owe it hugepages.
+  # --no-huge is the EAL's documented escape hatch; without it the pod
+  # crashloops on "Cannot get hugepage information" (bit us live).
+  UPF_EAL_EXTRA_ARGS: "--no-huge"
+  GOMEMLIMIT: "460MiB"
+  # This anchor's own N6 pool — the upper half of the fleet /16, disjoint
+  # from upf-a's 10.45.0.0/17. Drives the N6 TUN + host routes.
+  # Must match this UPF's UPF_UE_CIDR below -- see base/upf/upf.yaml.
+  UPF_APN_POOLS: "internet:10.16.0.0/12"
+  # ── Fleet identity (Phase 2): NRF registration + the carve-out the SMF
+  #    reads from customInfo to steer + allocate. ──
+  UPF_NRF_ENDPOINT: http://nrf.mmt-5gc.svc.cluster.local:8080
+  UPF_NAME: "upf-b"
+  # THE KNOB THAT ACTUALLY BINDS THE PDU PHASE. In FLEET mode the SMF
+  # ignores SMF_UE_CIDR entirely and takes each anchor's pool from the
+  # UPF's own NRF profile (CustomInfo["ueCidr"]). Two /17s here meant
+  # 65,534 addresses total, and two 1M rungs stalled at exactly 65,530
+  # PDU sessions while SMF_UE_CIDR read 10.0.0.0/11 and every manifest
+  # an operator would check looked correct.
+  # /12 = 1,048,574 per UPF, non-overlapping with upf-a's 10.0.0.0/12,
+  # and comfortably above the 524,288 session cap per UPF.
+  UPF_UE_CIDR: "10.16.0.0/12"
+  UPF_DNNS: "internet"
+  UPF_SNSSAIS: "1-000001"
+  UPF_N4_ADVERTISE: "upf-b.mmt-5gc.svc.cluster.local:8805"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: upf-b
+  namespace: mmt-5gc
+spec:
+  type: ClusterIP
+  selector:
+    app: upf-b
+  ports:
+    - { port: 8805, targetPort: 8805, protocol: UDP, name: n4-pfcp }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: upf-b
+  namespace: mmt-5gc
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: upf-b
+  template:
+    metadata:
+      labels:
+        app: upf-b
+    spec:
+      nodeSelector:
+        mmt.io/pool: upf
+      tolerations:
+        - { key: mmt.io/pool, operator: Equal, value: upf, effect: NoSchedule }
+      affinity:
+        podAntiAffinity:
+          # HARD: never share a machine with upf-a. If only one UPF node
+          # exists upf-b stays Pending — visibly — rather than silently
+          # landing beside the control plane.
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels: { app: upf }
+              topologyKey: kubernetes.io/hostname
+      containers:
+        - name: upf
+          image: mmtsc/upf:latest
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: { name: upf-b-config }
+          securityContext:
+            capabilities:
+              add: ["NET_ADMIN", "IPC_LOCK", "SYS_NICE"]
+          ports:
+            - { containerPort: 8805, protocol: UDP, name: n4-pfcp }
+            - { containerPort: 8081, name: probe }
+          readinessProbe:
+            httpGet: { path: /readyz, port: probe }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            # EXPLICIT, not inherited. The Kubernetes default is 1s, and
+            # relying on it is how the SMF's N4 readiness check became a
+            # core-wide outage: /readyz ran a live PFCP heartbeat with a
+            # ~9s TS 29.244 retry budget, the kubelet gave up at 1s, and
+            # every SMF replica left the Service endpoints. health.Registry
+            # now answers within its own 800ms budget, so 2s is slack
+            # rather than the thing holding the probe up.
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: probe }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          # Guaranteed QoS on its own dataplane node (static CPU manager):
+          # exclusive cores even in socket mode, so its packet path never
+          # shares a core with anything. GOMEMLIMIT for 512Mi below.
+          resources:
+            requests: { cpu: "2", memory: 512Mi }
+            limits:   { cpu: "2", memory: 512Mi }
+          volumeMounts:
+            - name: dev-net-tun
+              mountPath: /dev/net/tun
+      volumes:
+        - name: dev-net-tun
+          hostPath:
+            path: /dev/net/tun
+            type: CharDevice

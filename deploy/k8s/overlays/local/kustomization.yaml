@@ -1,0 +1,45 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Local-kind overlay: prod-like posture (SCTP NGAP, multi-replica).
+# It uses the same required, externally provisioned PostgreSQL Secret
+# contract as every other environment; local mode has no credential fallback.
+namespace: mmt-5gc
+
+resources:
+  - ../../base
+  # MetalLB IPAddressPool + L2Advertisement are deliberately NOT
+  # included here: a kind cluster has no L2 to advertise on, so the
+  # AMF's N2 Service is reached by nodePort instead. An overlay that
+  # does want the pool adds `- ../../base/amf/metallb` — the DIRECTORY.
+  # (This used to say "apply the file by hand, kustomize v5 rejects
+  # file-paths outside the overlay root". That is true of files and not
+  # of directories, and prod/dev had the file form, which meant neither
+  # of those overlays rendered at all. Packaging it as a directory fixed
+  # all three; there is nothing to apply by hand any more.)
+
+# Conservative replica counts for a 1-worker kind cluster.
+replicas:
+  - { name: nrf,  count: 1 }
+  - { name: nssf, count: 1 }
+  - { name: udr,  count: 1 }
+  - { name: udm,  count: 1 }
+  - { name: ausf, count: 1 }
+  - { name: udsf, count: 1 }
+  - { name: pcf,    count: 1 }
+  - { name: chf,    count: 1 }
+  - { name: upf,    count: 1 }
+  - { name: smf,    count: 1 }
+  - { name: af,     count: 1 }
+  - { name: gmlc,   count: 1 }
+  - { name: lmf,    count: 1 }
+  - { name: nwdaf,  count: 1 }
+  - { name: smsf,   count: 1 }
+  - { name: tsctsf, count: 1 }
+  - { name: tsnaf,  count: 1 }
+  - { name: nsacf,  count: 1 }
+  - { name: adrf,   count: 1 }
+  - { name: dccf,   count: 1 }
+  - { name: mfaf,   count: 1 }
+  - { name: naif,   count: 1 }
+  - { name: amf,    count: 2 }

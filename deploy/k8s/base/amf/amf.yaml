@@ -1,0 +1,294 @@
+# AMF — Access and Mobility Management Function.
+#
+# Workload kind: **Deployment** (not StatefulSet). The AMF holds NO
+# pod-local state — every UE / gNB context lives in UDSF, every
+# persistent timer lives in etcd. Pods are fully fungible: K8s
+# schedules a fresh one with a random name on failure, MetalLB routes
+# the next SCTP INIT to a surviving peer, and that peer reads UE +
+# gNB context from UDSF and continues without re-authentication.
+#
+# This deliberately deviates from the original
+# docs/implementation-plan.md Phase-3 K8s note that recommended
+# StatefulSet for "stable per-pod identity (amf-0, amf-1, amf-2) so
+# a gNB can hold persistent SCTP associations to specific instances."
+# That recommendation solves a problem we do not have. Per-pod
+# identity here is the leased AMF POINTER (AMF_POINTER_AUTO=etcd),
+# which is network identity, not scheduling identity — it survives
+# rescheduling and pod renaming, which a StatefulSet ordinal does not
+# actually improve on. StatefulSet would only earn its weight if
+# pod-local PVCs held something the app keeps; they do not.
+# Open-source 5G cores (Open5GS, free5gc) use Deployment likewise.
+#
+# WHY THERE IS NO SCTP LOAD BALANCER HERE
+#
+# The SCALING UNIT IS THE AMF SET, not the pod. Inside one set every
+# replica shares region+set and reads any UE's context from UDSF, so
+# all members are interchangeable and a plain LoadBalancer Service to
+# any of them is always the right answer — there is nothing for a
+# smart, SCTP-aware middlebox to decide. Scale a set by adding
+# replicas; scale beyond a set by adding SETS, each with its own N2
+# address, and let the gNB choose between them (TS 23.501 §6.3.5) on
+# the served-GUAMI list and Relative AMF Capacity we advertise in NG
+# Setup. NAS Reroute (TS 38.413 §8.6.3) corrects a wrong choice.
+# An SCTP relay in that path would double the association count,
+# terminate end-to-end multi-homing, and make all of N2 one failure
+# domain. See docs/N2-SCALING-ARCHITECTURE.md.
+#
+# Other invariants kept from the original plan:
+#   - External SCTP via MetalLB LoadBalancer Service at the operator-
+#     assigned IP (matches tester baseline.yaml ngap_bind 172.30.0.10).
+#   - SCTP kernel module required on every node: `modprobe sctp`.
+#   - The AMF binary auto-selects a primary IPv4 to single-home on,
+#     avoiding the multi-homing INIT-ACK hazard that breaks SCTP
+#     heartbeats over docker0/CNI/TUN interfaces.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: amf-config
+  namespace: mmt-5gc
+data:
+  # State path (UDSF).
+  UDSF_ENDPOINT: http://udsf.mmt-5gc.svc.cluster.local:8080
+  UDSF_API_VERSION: v1
+
+  # Static fallback for AUSF endpoint — runtime resolution goes
+  # through NRF when AMF_NRF_ENDPOINT is set below.
+  AMF_AUSF_ENDPOINT: http://ausf.mmt-5gc.svc.cluster.local:8080
+
+  # NRF + NSSF wiring.
+  AMF_NRF_ENDPOINT: http://nrf.mmt-5gc.svc.cluster.local:8080
+  AMF_NSSF_ENDPOINT: http://nssf.mmt-5gc.svc.cluster.local:8080
+
+  # SMF wiring — enables the PDU-session path (UL NAS Transport →
+  # Nsmf CreateSMContext). NRF discovery overrides this when it
+  # returns a candidate. AMF_SBI_ADDR serves Namf_Communication (the
+  # SMF's N1N2MessageTransfer target).
+  AMF_SMF_ENDPOINT: http://smf.mmt-5gc.svc.cluster.local:8080
+  AMF_SBI_ADDR: ":8080"
+  AMF_ADVERTISED_SBI_BASE: http://amf.mmt-5gc.svc.cluster.local:8080
+
+  # Persistent timers (T3550/T3560) via etcd-backed scheduler.
+  ETCD_ENDPOINTS: etcd.mmt-5gc.svc.cluster.local:2379
+  ETCD_DIAL_TIMEOUT: 5s
+  ETCD_SESSION_TTL: "30"
+  ETCD_OPERATION_TIMEOUT: 5s
+  AMF_SCHEDULER_PREFIX: /mmt/amf/timers/
+
+  # NGAP transport — production runs real SCTP (kernel module
+  # required on the node). Set to "tcp" for dev clusters where SCTP
+  # isn't available.
+  AMF_NGAP_TRANSPORT: sctp
+  AMF_NGAP_ADDR: ":38412"
+
+  # Required operator identity. The generic base stays invalid until an
+  # environment overlay supplies all four fields; AMF fails closed at startup.
+  AMF_NAME: ""
+  AMF_SERVED_GUAMI: ""   # plmn-hex:region:set:pointer
+  # TS 38.413 §9.2.6.2: every PLMN Support Item has a mandatory,
+  # non-empty Slice Support List. Explicit JSON; no default slice fallback.
+  AMF_PLMN_SUPPORT_LIST: "" # [{"plmn":"00f110","snssais":[{"sst":1,"sd":"010203"}]}]
+  AMF_RELATIVE_CAPACITY: ""
+
+  # AMF SET identity. Without this every replica advertises the SAME
+  # GUAMI — three clones of one AMF, not a set, so the GUTIs they mint
+  # collide and no peer can attribute a GUTI to its minting replica.
+  # "etcd" makes each replica lease a DISTINCT pointer (0..63) from the
+  # (region, set) pool, so the configured pointer above is only the
+  # fallback for single-replica dev runs. See nf/amf/pointerclaim.go.
+  #
+  # Region + set stay shared: that is what makes the replicas one set
+  # and therefore fungible (context lives in UDSF), which is why the
+  # N2 Service below needs no routing intelligence.
+  AMF_POINTER_AUTO: etcd
+
+  # Graceful-shutdown budget. Must stay inside the pod's
+  # terminationGracePeriodSeconds (45s below).
+  AMF_DRAIN_DEADLINE: 25s
+
+  # ---- capacity intelligence, all OFF by default ------------------
+  #
+  # AMF_AUTOSCALE: off | advisory | enforce. Advisory reports the
+  # decision it WOULD make and every action it refused, changing
+  # nothing — that is how the policy earns enforce. It scales on the
+  # saturation signal and the BINDING RESOURCE, not CPU: see
+  # platform/autoscale/README.md for why CPU is the wrong trigger here.
+  #   AMF_AUTOSCALE: advisory
+  #   AMF_AUTOSCALE_MIN: "3"
+  #   AMF_AUTOSCALE_MAX: "8"      # capped at 64 — the AMF Pointer is 6 bits
+  #   AMF_REPLICAS: "3"           # the set's size, for the advisory baseline
+  #
+  # AMF_TIMETABLE enables timetable-driven PRE-WARM: a railway's load
+  # is scheduled, so capacity can be raised BEFORE a movement arrives
+  # rather than ~5 minutes after it (platform/advisor/README.md).
+  # Requires AMF_AUTOSCALE, because its only action is raising that
+  # autoscaler's floor — it cannot scale down, exceed Max/HardMax, or
+  # override a refusal. Mount the file from a ConfigMap; the AMF
+  # re-reads it when it changes, so a revised plan needs no restart.
+  #   AMF_TIMETABLE: /etc/mmt/timetable.json
+  #   AMF_TIMETABLE_AREA: western
+  #   AMF_ADVISOR_LEAD: 8m        # must exceed the ~5m reactive latency
+  #
+  # See timetable-sample.json beside this file for the format.
+
+  # Probe + metrics + advertised FQDN.
+  AMF_PROBE_ADDR: ":8081"
+  AMF_METRICS_ADDR: ":9090"
+  AMF_ADVERTISED_FQDN: amf.mmt-5gc.svc.cluster.local
+  AMF_SERVING_NETWORK_NAME: ""
+  # Ordered operator policy; intersected with each UE's reported capability.
+  AMF_NAS_INTEGRITY_ALGORITHMS: ""
+  AMF_NAS_CIPHERING_ALGORITHMS: ""
+---
+# External SCTP endpoint for THIS AMF SET — what the gNB / tester
+# connects to. MetalLB assigns from the IP pool in metallb.yaml
+# (override loadBalancerIP in an overlay to pin a specific IP).
+#
+# This is a plain k8s Service on purpose. It load-balances SCTP
+# associations across the set's replicas and nothing more: it makes no
+# per-UE decision, because inside a set there is no per-UE decision to
+# make. A second AMF set gets its own Service at its own IP, and the
+# gNB — not this Service — chooses between the sets.
+#
+# sessionAffinity: ClientIP keeps a gNB pinned to one AMF pod
+# (TS 38.412 §7 — SCTP association affinity). When the pod dies the
+# affinity entry expires; the gNB's next SCTP INIT routes to a peer
+# pod which reads UE/gNB context from UDSF.
+apiVersion: v1
+kind: Service
+metadata:
+  name: amf-ngap
+  namespace: mmt-5gc
+  annotations:
+    metallb.universe.tf/address-pool: amf-ngap-pool
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local       # preserves source IP for SCTP
+  sessionAffinity: ClientIP
+  sessionAffinityConfig:
+    clientIP:
+      timeoutSeconds: 10800            # 3h — typical gNB SCTP keep-alive
+  selector:
+    app: amf
+  ports:
+    - port: 38412
+      targetPort: 38412
+      protocol: SCTP
+      name: ngap
+---
+# In-cluster ClusterIP — SBI + metrics for peer NFs and Prometheus.
+# No NGAP port here (Pods don't accept gNB SCTP via the internal
+# Service; only via the external LoadBalancer above).
+apiVersion: v1
+kind: Service
+metadata:
+  name: amf
+  namespace: mmt-5gc
+spec:
+  type: ClusterIP
+  selector:
+    app: amf
+  ports:
+    - { port: 8080, targetPort: 8080, name: sbi }
+    - { port: 9090, targetPort: 9090, name: metrics }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: amf
+  namespace: mmt-5gc
+spec:
+  replicas: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0   # never drop below the configured replicas
+  selector:
+    matchLabels:
+      app: amf
+  template:
+    metadata:
+      labels:
+        app: amf
+    spec:
+      # GRACEFUL SCALE-DOWN. Removing an AMF replica is not the inverse
+      # of adding one: without a drain, its SCTP associations die and
+      # every attached gNB learns by abort, so UEs mid-procedure fail
+      # and retry — a signalling burst arriving exactly when the
+      # operator was trying to shed load.
+      #
+      # On SIGTERM the AMF runs nf/amf/drain.go: advertise minimum
+      # capacity, OVERLOAD START (emergency sessions still permitted),
+      # withdraw its N2 endpoints via AMF TNL Association To Remove so
+      # gNBs re-home, wait for in-flight procedures, then revoke its
+      # etcd pointer lease so a replacement can take it immediately
+      # rather than after the 30s TTL.
+      #
+      # 45s must exceed AMF_DRAIN_DEADLINE (25s default) with margin
+      # for the rest of lifecycle shutdown. Shorten one without the
+      # other and Kubernetes SIGKILLs mid-drain, which buys nothing.
+      terminationGracePeriodSeconds: 45
+      # Spread AMF replicas across nodes so a node failure takes
+      # only one out.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app: amf }
+      containers:
+        - name: amf
+          image: mmtsc/amf:latest
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: { name: amf-config }
+          env:
+            # POD_NAME exposed for logs / metrics-scrape labels.
+            # AMF_INSTANCE_ID intentionally NOT set — the binary
+            # generates a fresh UUIDv4 per pod start. Stale NRF
+            # profiles from previous restarts age out via missed
+            # heartbeats in 30s.
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            # Cross-pod N2 forwarding (nf/amf/internal/ngap/forward.go —
+            # implementation architecture, NOT a 3GPP interface): each
+            # pod advertises its own probe-port address in the UDSF
+            # gnb-ctx ownership registry so a peer replica can forward
+            # a downlink NGAP PDU to the pod terminating the gNB's
+            # SCTP association. The port must match AMF_PROBE_ADDR
+            # (8081); the surface is cluster-internal (pod IP — never
+            # exposed via Service/Ingress). Remove AMF_POD_ADDR to
+            # fall back to strictly pod-local N2 downlinks.
+            - name: POD_IP
+              valueFrom: { fieldRef: { fieldPath: status.podIP } }
+            - name: AMF_POD_ADDR
+              value: "$(POD_IP):8081"
+          ports:
+            - { containerPort: 38412, protocol: SCTP, name: ngap }
+            - { containerPort: 8080, name: sbi }
+            - { containerPort: 8081, name: probe }
+            - { containerPort: 9090, name: metrics }
+          readinessProbe:
+            httpGet: { path: /readyz, port: probe }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            # EXPLICIT, not inherited. The Kubernetes default is 1s, and
+            # relying on it is how the SMF's N4 readiness check became a
+            # core-wide outage: /readyz ran a live PFCP heartbeat with a
+            # ~9s TS 29.244 retry budget, the kubelet gave up at 1s, and
+            # every SMF replica left the Service endpoints. health.Registry
+            # now answers within its own 800ms budget, so 2s is slack
+            # rather than the thing holding the probe up.
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: probe }
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          resources:
+            requests: { cpu: 200m, memory: 256Mi }
+            limits:   { cpu: 2,    memory: 1Gi }
+          # Raw SCTP socket is created by IPPROTO_SCTP — no privileged
+          # mode needed at the container level, but the SCTP kernel
+          # module MUST be loaded on the host (`modprobe sctp`).

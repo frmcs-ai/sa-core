@@ -1,0 +1,15 @@
+go 1.25.0
+
+// Workspace wires the main module to the four codec generator modules so
+// generated code under codecs/gen/* (part of main module) can cross-import
+// each codec's pkg/runtime/* without those modules needing to be published.
+//
+// Run `go work sync` after editing this file.
+
+use (
+	./
+	./codecs/tools/asn1go
+	./codecs/tools/nasgen
+	./codecs/tools/pfcpgen
+	./codecs/tools/sbigen
+)

@@ -1,0 +1,15 @@
+# Shared development-safe logging policy. Production overlays should set
+# LOG_STRICT=true and create logging-secrets with LOG_PII_SALT and
+# LOG_ADMIN_TOKEN. Secrets are never committed to this repository.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: logging-policy
+  namespace: mmt-5gc
+data:
+  LOG_LEVEL: info
+  LOG_FORMAT: json
+  LOG_PII: redacted
+  LOG_SOURCE: "false"
+  LOG_BUFFER: "4096"
+  LOG_STRICT: "false"

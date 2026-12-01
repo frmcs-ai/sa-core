@@ -1,0 +1,164 @@
+# Nsmsf_SMService — SMSF SMS-over-NAS service.
+#
+# LOCAL spec: specs/3gpp/ts_129540v190400p.pdf §5.2.2 (operations) +
+# §6.1.6.2 (data model).
+#
+# Slice-1 scope: the SMS-service UE-context lifecycle — Activate
+# (TS 29.540 §5.2.2.2, PUT the UE Context), Deactivate (§5.2.2.3,
+# DELETE), and UplinkSMS (§5.2.2.4, the sendsms custom operation).
+# The AMF is the NF service consumer: it activates SMS for a user at
+# registration, relays uplink SMS, and deactivates at deregistration.
+# The MT-SMS delivery path (send-mt-sms), UDM registration and the
+# SMS-over-NAS RP/CP relay stack are later slices. The UE SM context
+# lives in UDSF (realm=smsf) so any SMSF replica can serve the
+# Deactivate / UplinkSMS for a context a killed peer created.
+#
+# Every operation and schema carries a "TS 29.540 §x.y" cite so
+# tools/speccheck can confirm the local PDF contains that clause.
+
+openapi: 3.0.3
+info:
+  title: Nsmsf_SMService
+  version: "2.3.0-rel19"
+  description: |
+    SMSF — SMS-over-NAS service (TS 29.540 §5.2.2). Hand-curated from
+    the local 3GPP PDF; narrowed to Activate / Deactivate / UplinkSMS.
+  x-spec-source: specs/3gpp/ts_129540v190400p.pdf
+  x-spec-section: "TS 29.540 §5.2.2"
+
+servers:
+  - url: '{apiRoot}/nsmsf-sms/v2'
+    variables:
+      apiRoot:
+        default: https://example.com
+        description: TS 29.501 §6.1 — apiRoot.
+
+paths:
+
+  /ue-contexts/{supi}:
+    put:
+      operationId: Activate
+      summary: Activate SMS service for a UE (create/update UE Context)
+      description: |
+        TS 29.540 §5.2.2.2 (Nsmsf_SMService_Activate). The consumer
+        PUTs the UE Context for SMS; the SMSF creates it (201) or
+        updates it (204).
+      parameters:
+        - name: supi
+          in: path
+          required: true
+          schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Supi' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UeSmsContextData' }
+      responses:
+        '201':
+          description: |
+            TS 29.540 §5.2.2.2 — UE Context created. Location carries
+            {apiRoot}/nsmsf-sms/v2/ue-contexts/{supi}.
+          headers:
+            Location:
+              required: true
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UeSmsContextData' }
+        '204':
+          description: TS 29.540 §5.2.2.2 — UE Context updated.
+        '400':
+          description: Bad request (TS 29.540 §6.1.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '500':
+          description: Internal error (TS 29.540 §6.1.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+    delete:
+      operationId: Deactivate
+      summary: Deactivate SMS service for a UE (delete UE Context)
+      description: |
+        TS 29.540 §5.2.2.3 (Nsmsf_SMService_Deactivate). The consumer
+        deletes the UE Context for SMS.
+      parameters:
+        - name: supi
+          in: path
+          required: true
+          schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Supi' }
+      responses:
+        '204':
+          description: TS 29.540 §5.2.2.3 — UE Context deleted.
+        '404':
+          description: Unknown UE Context (TS 29.540 §6.1.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '500':
+          description: Internal error (TS 29.540 §6.1.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+  /ue-contexts/{supi}/sendsms:
+    post:
+      operationId: UplinkSMS
+      summary: Send an uplink SMS payload
+      description: |
+        TS 29.540 §5.2.2.4 (Nsmsf_SMService_UplinkSMS). The consumer
+        relays an uplink SMS record to the SMSF for the UE Context.
+      parameters:
+        - name: supi
+          in: path
+          required: true
+          schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Supi' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SmsRecordData' }
+      responses:
+        '204':
+          description: TS 29.540 §5.2.2.4 — uplink SMS accepted.
+        '404':
+          description: Unknown UE Context (TS 29.540 §6.1.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '500':
+          description: Internal error (TS 29.540 §6.1.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+components:
+  schemas:
+
+    UeSmsContextData:
+      # TS 29.540 §6.1.6.2.2 — narrowed to the mandatory activation core.
+      type: object
+      required: [accessType, amfId]
+      properties:
+        supi:       { $ref: 'TS29571_CommonData.yaml#/components/schemas/Supi' }
+        gpsi:       { $ref: 'TS29571_CommonData.yaml#/components/schemas/Gpsi' }
+        pei:        { $ref: 'TS29571_CommonData.yaml#/components/schemas/Pei' }
+        accessType: { $ref: '#/components/schemas/AccessType' }
+        amfId:      { $ref: 'TS29571_CommonData.yaml#/components/schemas/NfInstanceId' }
+
+    SmsRecordData:
+      # TS 29.540 §6.1.6.2.3 — the record id plus the SMS payload. In
+      # 3GPP the payload is a multipart/related binary part (the RP-DATA
+      # of TS 24.011); here it is carried base64-encoded in smsPayload so
+      # the SMSF's NAS-SMS relay decoder (CP→RP→TPDU) can process it.
+      type: object
+      required: [smsRecordId]
+      properties:
+        smsRecordId: { type: string }
+        smsPayload:  { type: string, format: byte, description: "base64 RP-DATA relay bytes (TS 24.011 §8.2)." }
+
+    AccessType:
+      # TS 29.540 §6.1.6.2.2 (UeSmsContextData) — 3GPP/Non-3GPP access.
+      type: string
+      enum: ['3GPP_ACCESS', 'NON_3GPP_ACCESS']

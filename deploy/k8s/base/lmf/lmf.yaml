@@ -1,0 +1,94 @@
+# LMF — Location Management Function.
+#
+# Nlmf_Location DetermineLocation is a stateless query; no external
+# store. 2 replicas — any replica answers after a peer is killed. The
+# positioning engine (TS 38.305 §8 NG-RAN methods) anchors on the
+# operator-provisioned gNB geometry in LMF_GNB_SITES; leaving it empty
+# makes the LMF return a per-UE cell-level stub.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: lmf-config
+  namespace: mmt-5gc
+data:
+  NRF_REG_HEARTBEAT_SECONDS: ""
+  NRF_REG_CAPACITY: ""
+  LMF_SBI_ADDR: ":8080"
+  LMF_PROBE_ADDR: ":8081"
+  LMF_METRICS_ADDR: ":9090"
+  LMF_NRF_ENDPOINT: http://nrf.mmt-5gc.svc.cluster.local:8080
+  LMF_ADVERTISED_FQDN: lmf.mmt-5gc.svc.cluster.local
+  # Surveyed gNB sites for the positioning engine (JSON). Antenna is
+  # optional and only needed for AoD/AoA beam-bearing. Replace with the
+  # operator's real cell layout.
+  LMF_GNB_SITES: |
+    [
+      {"id":"gnb-001","lat":12.9716,"lon":77.5946,"alt":920,
+       "antenna":{"azimuthDeg":90,"beamwidthDeg":120,"numBeams":8}},
+      {"id":"gnb-002","lat":12.9756,"lon":77.5946},
+      {"id":"gnb-003","lat":12.9736,"lon":77.5986}
+    ]
+  # PRS resources per gNB (TS 38.211 §7.4.1.7). Out-of-range fields are
+  # clamped to safe defaults. The LMF would distribute these over
+  # NRPPa/LPP (the documented radio boundary).
+  LMF_PRS_RESOURCES: |
+    [
+      {"gnbId":"gnb-001","resourceId":1,"periodicityMs":20,"numRb":52,"numSymbols":6,"combSize":2},
+      {"gnbId":"gnb-002","resourceId":1,"periodicityMs":40,"numRb":52,"numSymbols":4,"combSize":4}
+    ]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: lmf
+  namespace: mmt-5gc
+spec:
+  type: ClusterIP
+  selector:
+    app: lmf
+  ports:
+    - { port: 8080, targetPort: 8080, name: sbi }
+    - { port: 9090, targetPort: 9090, name: metrics }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lmf
+  namespace: mmt-5gc
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: lmf
+  template:
+    metadata:
+      labels:
+        app: lmf
+    spec:
+      containers:
+        - name: lmf
+          image: mmtsc/lmf:latest
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: { name: lmf-config }
+          ports:
+            - { containerPort: 8080, name: sbi }
+            - { containerPort: 8081, name: probe }
+            - { containerPort: 9090, name: metrics }
+          readinessProbe:
+            httpGet: { path: /readyz, port: probe }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            # EXPLICIT, not inherited. The Kubernetes default is 1s, and
+            # relying on it is how the SMF's N4 readiness check became a
+            # core-wide outage: /readyz ran a live PFCP heartbeat with a
+            # ~9s TS 29.244 retry budget, the kubelet gave up at 1s, and
+            # every SMF replica left the Service endpoints. health.Registry
+            # now answers within its own 800ms budget, so 2s is slack
+            # rather than the thing holding the probe up.
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits:   { cpu: 500m, memory: 512Mi }

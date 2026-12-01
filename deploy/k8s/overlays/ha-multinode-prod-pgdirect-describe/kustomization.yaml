@@ -1,0 +1,73 @@
+# Copyright (c) 2026 MakeMyTechnology. All rights reserved.
+#
+# ha-multinode-prod-pgdirect-describe — the C LEG: direct Postgres,
+# but with the POOLED exec mode.
+#
+# # WHY THIS LEG EXISTS
+#
+# The A/B measured the pooler and found the ceiling unchanged (600/s,
+# both phases, in both legs) but registration p95 up +754ms at 600/s,
+# breaching the 1000ms SLA that the direct leg met.
+#
+# The obvious explanation was PgBouncer queueing. IT IS NOT.
+# PgBouncer's own SHOW STATS, cumulative over the whole B sweep, records
+# ~408ms of total_wait_time across ~614,000 transactions — under a
+# microsecond per transaction. The server pool never queued.
+#
+# That leaves the OTHER thing transaction pooling forced:
+# PG_QUERY_EXEC_MODE=cache_describe. pgx can no longer use named
+# server-side prepared statements, so every query re-parses and re-plans
+# instead of reusing a cached plan. That is a per-query cost on the hot
+# path, and it is a property of the EXEC MODE, not of the extra hop.
+#
+# The two are confounded in the B leg because the pooler REQUIRES the
+# exec-mode change. This overlay separates them: direct Postgres (so no
+# pooler, no extra hop, no transaction-scoped backends) with
+# cache_describe (so the same loss of prepared statements).
+#
+#   A  direct   + cache_statement (pgx default)  -> 892.8ms @ 600/s
+#   B  pooled   + cache_describe                 -> 1647.1ms @ 600/s
+#   C  direct   + cache_describe                 -> THIS LEG
+#
+# If C lands near B, the cost is the exec mode and the pooler hop is
+# nearly free — and the fix is to recover prepared statements (PgBouncer
+# >=1.21 tracks them per client, and max_prepared_statements is already
+# set to 200 in pgbouncer.yaml, so cache_statement may in fact be
+# viable). If C lands near A, the cost really is the pooler and the
+# pool sizing or the hop needs attention instead.
+#
+# Either way the answer changes what gets fixed, which is why the leg is
+# worth a rung.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: mmt-5gc
+
+resources:
+  - ../ha-multinode-prod-pgdirect
+
+patches:
+  # Re-add ONLY the exec mode. PG_DSN stays direct (inherited from
+  # pgdirect) and PG_MIN_CONNS stays at the platform default, so the
+  # single difference from the A leg is the exec mode.
+  - target:
+      kind: ConfigMap
+      name: nrf-config
+    patch: |-
+      - op: add
+        path: /data/PG_QUERY_EXEC_MODE
+        value: cache_describe
+  - target:
+      kind: ConfigMap
+      name: smf-config
+    patch: |-
+      - op: add
+        path: /data/PG_QUERY_EXEC_MODE
+        value: cache_describe
+  - target:
+      kind: ConfigMap
+      name: udr-config
+    patch: |-
+      - op: add
+        path: /data/PG_QUERY_EXEC_MODE
+        value: cache_describe

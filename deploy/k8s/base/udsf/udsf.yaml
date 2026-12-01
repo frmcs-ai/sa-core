@@ -1,0 +1,71 @@
+# UDSF — Unstructured Data Storage Function.
+#
+# Stateless pod; state lives in Valkey. Multiple replicas all read /
+# write the same Valkey instance — the Nudsf data model is
+# replica-agnostic.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: udsf-config
+  namespace: mmt-5gc
+data:
+  VALKEY_ENDPOINT: valkey.mmt-5gc.svc.cluster.local:6379
+  UDSF_SBI_ADDR: ":8080"
+  UDSF_PROBE_ADDR: ":8081"
+  UDSF_METRICS_ADDR: ":9090"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: udsf
+  namespace: mmt-5gc
+spec:
+  type: ClusterIP
+  selector:
+    app: udsf
+  ports:
+    - { port: 8080, targetPort: 8080, name: sbi }
+    - { port: 9090, targetPort: 9090, name: metrics }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: udsf
+  namespace: mmt-5gc
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: udsf
+  template:
+    metadata:
+      labels:
+        app: udsf
+    spec:
+      containers:
+        - name: udsf
+          image: mmtsc/udsf:latest
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: { name: udsf-config }
+          ports:
+            - { containerPort: 8080, name: sbi }
+            - { containerPort: 8081, name: probe }
+            - { containerPort: 9090, name: metrics }
+          readinessProbe:
+            httpGet: { path: /readyz, port: probe }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            # EXPLICIT, not inherited. The Kubernetes default is 1s, and
+            # relying on it is how the SMF's N4 readiness check became a
+            # core-wide outage: /readyz ran a live PFCP heartbeat with a
+            # ~9s TS 29.244 retry budget, the kubelet gave up at 1s, and
+            # every SMF replica left the Service endpoints. health.Registry
+            # now answers within its own 800ms budget, so 2s is slack
+            # rather than the thing holding the probe up.
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits:   { cpu: 500m, memory: 512Mi }

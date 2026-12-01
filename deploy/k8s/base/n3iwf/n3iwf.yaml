@@ -1,0 +1,121 @@
+# N3IWF — Non-3GPP InterWorking Function (TS 23.501 §4.2.8.2, TS 24.502).
+#
+# Workload kind: **Deployment, replicas: 1, strategy: Recreate** — the
+# N3IWF is Pattern-A (stateful-by-nature), like the UPF. Its IKE/IPsec
+# Security Associations and per-UE ESP↔GTP-U bridges are live keyed
+# tunnels held in pod-local memory (ctx.Manager), persisted nowhere.
+# An SA cannot be migrated to a peer mid-flight, so scaling out or a
+# rolling restart would black-hole live tunnels; a single pod that
+# comes up empty (UEs re-run IKE_AUTH) is the correct posture. See
+# nf/n3iwf/DESIGN.md and nf/upf/DESIGN.md §4.
+#
+# North-bound: N2/NGAP over SCTP to the AMF (outbound client — no
+# listener). South-bound: NWu IKEv2 on UDP/500 + NAT-T UDP/4500,
+# exposed to untrusted UEs via a MetalLB LoadBalancer (metallb.yaml);
+# N3 GTP-U on UDP/2152 toward the UPF (cluster-internal).
+#
+# N3IWF_IP is the advertised identity (the external VIP/FQDN); the pod
+# binds all interfaces (N3IWF_BIND_IP=""), since the VIP is delivered
+# by the LoadBalancer and cannot be bound inside the pod.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: n3iwf-config
+  namespace: mmt-5gc
+data:
+  N3IWF_IP: n3iwf.mmt-5gc.svc.cluster.local
+  N3IWF_BIND_IP: ""
+  N3IWF_IKE_PORT: "500"
+  N3IWF_IKE_NAT_PORT: "4500"
+  N3IWF_INNER_IP_POOL: "10.55.0.0/16"
+  N3IWF_AMF_ADDR: amf.mmt-5gc.svc.cluster.local:38412
+  N3IWF_PLMN_ID: "02f839"       # MCC=208 MNC=93 (BCD, TS 23.003 §2.3)
+  N3IWF_TAC: "000001"
+  N3IWF_ID: "1"
+  N3IWF_SUPPORTED_NSSAI: "01,01:000001"
+  N3IWF_PROBE_ADDR: ":8081"
+  N3IWF_METRICS_ADDR: ":9090"
+---
+# External NWu LoadBalancer — what untrusted non-3GPP UEs connect to.
+# MetalLB assigns from the pool in metallb.yaml (pin loadBalancerIP in
+# an overlay). UDP/500 (IKE) + UDP/4500 (NAT-T).
+apiVersion: v1
+kind: Service
+metadata:
+  name: n3iwf-nwu
+  namespace: mmt-5gc
+  annotations:
+    metallb.universe.tf/address-pool: n3iwf-nwu-pool
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local   # preserve UE source IP for NAT-T
+  selector:
+    app: n3iwf
+  ports:
+    - { port: 500,  targetPort: 500,  protocol: UDP, name: ike }
+    - { port: 4500, targetPort: 4500, protocol: UDP, name: ike-nat }
+---
+# Cluster-internal Service: N3 GTP-U (from the UPF) + probe/metrics.
+apiVersion: v1
+kind: Service
+metadata:
+  name: n3iwf
+  namespace: mmt-5gc
+spec:
+  type: ClusterIP
+  selector:
+    app: n3iwf
+  ports:
+    - { port: 2152, targetPort: 2152, protocol: UDP, name: n3-gtpu }
+    - { port: 9090, targetPort: 9090, name: metrics }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: n3iwf
+  namespace: mmt-5gc
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate   # one SA-owning pod at a time (Pattern A)
+  selector:
+    matchLabels:
+      app: n3iwf
+  template:
+    metadata:
+      labels:
+        app: n3iwf
+    spec:
+      containers:
+        - name: n3iwf
+          image: mmtsc/n3iwf:latest
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: { name: n3iwf-config }
+          ports:
+            - { containerPort: 500,  protocol: UDP, name: ike }
+            - { containerPort: 4500, protocol: UDP, name: ike-nat }
+            - { containerPort: 2152, protocol: UDP, name: n3-gtpu }
+            - { containerPort: 8081, name: probe }
+            - { containerPort: 9090, name: metrics }
+          readinessProbe:
+            httpGet: { path: /readyz, port: probe }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            # EXPLICIT, not inherited. The Kubernetes default is 1s, and
+            # relying on it is how the SMF's N4 readiness check became a
+            # core-wide outage: /readyz ran a live PFCP heartbeat with a
+            # ~9s TS 29.244 retry budget, the kubelet gave up at 1s, and
+            # every SMF replica left the Service endpoints. health.Registry
+            # now answers within its own 800ms budget, so 2s is slack
+            # rather than the thing holding the probe up.
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: probe }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits:   { cpu: 500m, memory: 512Mi }

@@ -1,0 +1,34 @@
+# 3GPP SBI YAML manifest — files to fetch from forge.3gpp.org per
+# api/sbi/REL19/VERSION. Comments and blanks are skipped.
+#
+# Phase 1: NRF + UDM + UDR + AUSF (auth/subscriber plane)
+TS29510_Nnrf_NFManagement.yaml
+TS29510_Nnrf_NFDiscovery.yaml
+TS29510_Nnrf_AccessToken.yaml
+TS29503_Nudm_SDM.yaml
+TS29503_Nudm_UEAU.yaml
+TS29503_Nudm_UECM.yaml
+TS29504_Nudr_DataRepository.yaml
+TS29509_Nausf_UEAuthentication.yaml
+
+# Phase 2: control plane (uncomment when ready)
+TS29518_Namf_Communication.yaml
+# TS29518_Namf_EventExposure.yaml
+# TS29518_Namf_MT.yaml
+# TS29518_Namf_Location.yaml
+TS29502_Nsmf_PDUSession.yaml
+# TS29502_Nsmf_EventExposure.yaml
+# TS29507_Npcf_AMPolicyControl.yaml
+TS29512_Npcf_SMPolicyControl.yaml
+# TS29531_Nnssf_NSSelection.yaml
+# TS29531_Nnssf_NSSAIAvailability.yaml
+TS32291_Nchf_ConvergedCharging.yaml
+TS29540_Nsmsf_SMService.yaml
+TS29520_Nnwdaf_AnalyticsInfo.yaml
+# TS29522_Naf_EventExposure.yaml
+
+# Phase 3: dataplane + edge (uncomment when ready)
+TS29572_Nlmf_Location.yaml
+TS29515_Ngmlc_Location.yaml
+TS29520_Nnwdaf_EventsSubscription.yaml
+TS29565_Ntsctsf_TimeSynchronization.yaml

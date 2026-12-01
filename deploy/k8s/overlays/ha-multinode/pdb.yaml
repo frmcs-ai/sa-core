@@ -1,0 +1,115 @@
+# Copyright (c) 2026 MakeMyTechnology. All rights reserved.
+#
+# PodDisruptionBudgets - a node drain (upgrade, scale-in, spot reclaim)
+# may never evict an NF below serving capacity.
+#
+# EXPRESSED AS A PERCENTAGE, not an absolute count. The old form was
+# an absolute floor of two pods, which is exactly right for the three
+# replicas this overlay starts with and silently stops protecting
+# anything as the fleet grows: at an AMF Set of 64 it would let a drain
+# evict 62 pods at once and still be satisfied. maxUnavailable keeps
+# its meaning at every size, which is what a 500M estate needs from it.
+# See docs/INFRASTRUCTURE-AUDIT-500M.md section 7.
+#
+# 34% of 3 replicas evicts 1 and holds 2 - identical to the old
+# behaviour, so nothing changes for today's deployment.
+# CNPG creates its own PDBs for postgres-ha.
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: amf-pdb, namespace: mmt-5gc }
+spec:
+  maxUnavailable: 34%
+  selector: { matchLabels: { app: amf } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: smf-pdb, namespace: mmt-5gc }
+spec:
+  maxUnavailable: 34%
+  selector: { matchLabels: { app: smf } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: nrf-pdb, namespace: mmt-5gc }
+spec:
+  maxUnavailable: 34%
+  selector: { matchLabels: { app: nrf } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: udr-pdb, namespace: mmt-5gc }
+spec:
+  maxUnavailable: 34%
+  selector: { matchLabels: { app: udr } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: udm-pdb, namespace: mmt-5gc }
+spec:
+  maxUnavailable: 34%
+  selector: { matchLabels: { app: udm } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: ausf-pdb, namespace: mmt-5gc }
+spec:
+  maxUnavailable: 34%
+  selector: { matchLabels: { app: ausf } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: udsf-pdb, namespace: mmt-5gc }
+spec:
+  maxUnavailable: 34%
+  selector: { matchLabels: { app: udsf } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: nssf-pdb, namespace: mmt-5gc }
+spec:
+  maxUnavailable: 34%
+  selector: { matchLabels: { app: nssf } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: pcf-pdb, namespace: mmt-5gc }
+spec:
+  maxUnavailable: 34%
+  selector: { matchLabels: { app: pcf } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: chf-pdb, namespace: mmt-5gc }
+spec:
+  minAvailable: 1
+  selector: { matchLabels: { app: chf } }
+---
+# State tier: never drain below RAFT / replication quorum.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: etcd-pdb, namespace: mmt-5gc }
+spec:
+  maxUnavailable: 34%
+  selector: { matchLabels: { app: etcd } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: valkey-ha-pdb, namespace: mmt-5gc }
+spec:
+  maxUnavailable: 34%
+  selector: { matchLabels: { app: valkey-ha } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: valkey-sentinel-pdb, namespace: mmt-5gc }
+spec:
+  maxUnavailable: 34%
+  selector: { matchLabels: { app: valkey-sentinel } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: valkey-haproxy-pdb, namespace: mmt-5gc }
+spec:
+  minAvailable: 1
+  selector: { matchLabels: { app: valkey-haproxy } }

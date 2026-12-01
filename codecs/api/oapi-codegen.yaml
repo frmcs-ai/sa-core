@@ -1,0 +1,20 @@
+# oapi-codegen v2 config — applied to every YAML under api/sbi/REL19/.
+# tools/sbi-gen/main.go iterates the YAMLs and invokes oapi-codegen with this
+# config + a per-service package name + output path under gen/sbi/.
+#
+# Output flavor: chi-server + client + types + strict-server + embedded-spec.
+# Strict server gives compile-time enforcement that handler signatures match
+# the OpenAPI operation shape — preferred over loose handler maps.
+
+output-options:
+  skip-prune: false
+generate:
+  chi-server: true
+  strict-server: true
+  client: true
+  models: true
+  embedded-spec: true
+output: ""              # filled per-invocation by tools/sbi-gen
+package: ""             # filled per-invocation by tools/sbi-gen
+compatibility:
+  always-prefix-enum-values: true

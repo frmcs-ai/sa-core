@@ -1,0 +1,9 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: otel-collector
+  namespace: mmt-5gc
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: otel-collector }

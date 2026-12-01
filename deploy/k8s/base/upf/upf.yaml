@@ -1,0 +1,175 @@
+# UPF — User Plane Function (Phase 6).
+#
+# The one NF that is NOT a plain stateless Deployment-of-fungible-pods.
+# The UPF is stateful BY NATURE (in-memory DPDK fast-path session
+# tables), but its statelessness boundary is N4/PFCP: it holds no
+# EXTERNAL state, comes up empty on restart, and the stateless SMF
+# re-establishes every session over N4 (implementation-plan "Pattern
+# A"). So it is still a Deployment — pods are fungible from the
+# cluster's point of view; the SMF is the authoritative anchor.
+#
+# Runtime requirements that make this pod special:
+#   - hugepages (DPDK EAL) — hugepages-2Mi resource + emptyDir mount.
+#   - NET_ADMIN + IPC_LOCK — N6 TUN device / routes + DPDK mmap locks.
+#   - dedicated cgo+DPDK image (deploy/docker/Dockerfile.upf), NOT the
+#     shared distroless one.
+#   - single replica by default: multiple UPF pods behind one N4/N3 IP
+#     need SMF-side UPF selection + external L2/L3 steering (Cilium),
+#     which is Phase-6/7 fabric work. Scale-out is a pool, not a
+#     ClusterIP (kube-proxy cannot load-balance GTP-U/PFCP correctly).
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: upf-config
+  namespace: mmt-5gc
+data:
+  # GOMEMLIMIT ~90% of the container memory limit: without it Go's GC lets
+  # the heap reach ~2x live before collecting, and a pod near its limit is
+  # OOM-killed rather than collected. With it the GC paces itself under
+  # the cap. Keep in step with resources.limits.memory below.
+  GOMEMLIMIT: "920MiB"
+  # PFCP/N4 listen + probes.
+  UPF_N4_ADDR: ":8805"
+  UPF_PROBE_ADDR: ":8081"
+  # Dataplane mode: "socket" (TUN, no hugepage PMD) or "pmd" (DPDK
+  # fast path). "pmd" needs the hugepages below.
+  #
+  # UPF_PMD_N3_DEVICE selects the N3 PMD:
+  #   - an explicitly configured vdev NAME = TAP PMD fast path; the
+  #     kernel owns ARP/IP.
+  #   - a PCI ADDR   (e.g. "0000:00:06.0") = REAL-NIC PMD (ENA over
+  #     vfio-pci) — line-rate on a c6in with a second ENI bound to
+  #     vfio; the UPF learns the gNB peer from UL and builds full
+  #     Ethernet frames itself. Proven on AWS: scaling/core/pmd-smoke.
+  #     Needs the vfio device + hugepages block AND the second ENI held
+  #     out of the CNI; see the "REAL-NIC PMD" comment on the pod below.
+  #     Also set UPF_N3_IP to that ENI's private IP so F-TEIDs advertise
+  #     the dataplane NIC, not the pod IP.
+  UPF_MODE: ""
+  # Capacity is release-profile policy and has no base-manifest default.
+  UPF_MAX_SESSIONS: ""
+  UPF_DPDK_MEM_MB: ""
+  UPF_PMD_N3_DEVICE: ""
+  UPF_PMD_N6_DEVICE: ""
+  UPF_DPDK_LOG_LEVEL: ""
+  # N6 UE IP pools (DNN:CIDR,...). The SMF is the authoritative IP
+  # allocator (TS 23.501 §5.8.2.2); these drive the UPF's N6 TUN
+  # interface + host routes so downlink for UE addresses returns here.
+  # Must match the SMF's SMF_UE_CIDR per DNN.
+  # UPF_APN_POOLS drives this UPF's TUN gateway, routes and MASQUERADE;
+  # the qualification renderer validates it against the SMF allocation
+  # policy before either process starts.
+  # Required operator DNN/pool mapping. No generic subscriber policy is assumed.
+  UPF_APN_POOLS: ""
+---
+# In-cluster N4/PFCP endpoint the SMF dials (SMF_UPF_N4_ADDR). PFCP is
+# UDP; kube-proxy handles UDP ClusterIP for the single-replica case.
+# Multi-UPF pools replace this with per-pod addressing + SMF selection.
+apiVersion: v1
+kind: Service
+metadata:
+  name: upf
+  namespace: mmt-5gc
+spec:
+  type: ClusterIP
+  selector:
+    app: upf
+  ports:
+    - { port: 8805, targetPort: 8805, protocol: UDP, name: n4-pfcp }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: upf
+  namespace: mmt-5gc
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate   # one hugepage-owning pod at a time
+  selector:
+    matchLabels:
+      app: upf
+  template:
+    metadata:
+      labels:
+        app: upf
+    spec:
+      containers:
+        - name: upf
+          image: mmtsc/upf:latest
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: { name: upf-config }
+          # Explicit in-cluster TAP/socket endpoints. Real-NIC lab overlays MUST
+          # replace UPF_N3_IP with the routed N3 ENI address; N4 stays reachable
+          # from the SMF. Do not synthesize either address as loopback.
+          env:
+            - name: UPF_N4_NODE_IP
+              valueFrom:
+                fieldRef: { fieldPath: status.podIP }
+            - name: UPF_N3_IP
+              valueFrom:
+                fieldRef: { fieldPath: status.podIP }
+          securityContext:
+            capabilities:
+              add: ["NET_ADMIN", "IPC_LOCK", "SYS_NICE"]
+          ports:
+            - { containerPort: 8805, protocol: UDP, name: n4-pfcp }
+            - { containerPort: 8081, name: probe }
+          readinessProbe:
+            httpGet: { path: /readyz, port: probe }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            # EXPLICIT, not inherited. The Kubernetes default is 1s, and
+            # relying on it is how the SMF's N4 readiness check became a
+            # core-wide outage: /readyz ran a live PFCP heartbeat with a
+            # ~9s TS 29.244 retry budget, the kubelet gave up at 1s, and
+            # every SMF replica left the Service endpoints. health.Registry
+            # now answers within its own 800ms budget, so 2s is slack
+            # rather than the thing holding the probe up.
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: probe }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          # GUARANTEED QoS (requests == limits, integer CPU): with the
+          # kubelet static CPU manager on dataplane nodes this pod owns
+          # EXCLUSIVE cores — DPDK PMD threads busy-poll on cores nothing
+          # else can be scheduled onto. 4 = PMD lcore(s) + the Go control
+          # side; raise with the PMD core count. Memory limit 1Gi keeps
+          # GOMEMLIMIT=920MiB honest.
+          resources:
+            requests:
+              cpu: "4"
+              memory: 1Gi
+              hugepages-2Mi: 512Mi
+            limits:
+              cpu: "4"
+              memory: 1Gi
+              hugepages-2Mi: 512Mi
+          volumeMounts:
+            - name: hugepage
+              mountPath: /dev/hugepages
+            - name: dev-net-tun
+              mountPath: /dev/net/tun
+            # REAL-NIC PMD (opt-in): the ENA on the dataplane ENI is
+            # bound to vfio-pci on the HOST (noiommu — Nitro has no
+            # vIOMMU); the pod polls it through /dev/vfio. Uncomment
+            # with a privileged securityContext + UPF_PMD_N3_DEVICE set
+            # to the ENI's PCI address. The clean form is a vfio device
+            # plugin; hostPath is fine for the bench. See
+            # scaling/core/pmd-smoke/HA-PORT.md §2.
+            # - name: dev-vfio
+            #   mountPath: /dev/vfio
+      volumes:
+        - name: hugepage
+          emptyDir:
+            medium: HugePages
+        - name: dev-net-tun
+          hostPath:
+            path: /dev/net/tun
+            type: CharDevice
+        # - name: dev-vfio
+        #   hostPath: { path: /dev/vfio, type: Directory }

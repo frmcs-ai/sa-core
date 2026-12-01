@@ -1,0 +1,243 @@
+# Namf_Communication — AMF communication service.
+#
+# LOCAL spec: specs/3gpp/ts_129518v190600p.pdf §5.2.2.3 (operations) +
+# §6.1 (data model).
+#
+# Slice-1 scope: N1N2MessageTransfer only (TS 29.518 §5.2.2.3.1) — the
+# SMF pushes the N1 SM message (e.g. PDU Session Establishment Accept)
+# and/or N2 SM information (e.g. PDU Session Resource Setup Request
+# Transfer) to the serving AMF for delivery to UE / AN. UE context
+# transfer, event subscriptions, non-UE N2 messages and async transfer
+# (paging) join in later slices.
+#
+# Binary N1/N2 payloads travel as multipart/related body parts
+# referenced via RefToBinaryData (TS 29.571 §5.4.4.14).
+#
+# Every operation and schema carries a "TS 29.518 §x.y" cite so
+# tools/speccheck can confirm the local PDF contains that clause.
+
+openapi: 3.0.3
+info:
+  title: Namf_Communication
+  version: "1.4.0-rel19"
+  description: |
+    AMF — N1/N2 message transfer (TS 29.518 §5.2.2.3.1). Hand-curated
+    from the local 3GPP PDF; narrowed to synchronous SM transfers.
+  x-spec-source: specs/3gpp/ts_129518v190600p.pdf
+  x-spec-section: "TS 29.518 §5.2.2.3"
+
+servers:
+  - url: '{apiRoot}/namf-comm/v1'
+    variables:
+      apiRoot:
+        default: https://example.com
+        description: TS 29.500 §5.2.4 — apiRoot.
+
+paths:
+
+  /ue-contexts/{ueContextId}/n1-n2-messages:
+    post:
+      operationId: N1N2MessageTransfer
+      summary: N1N2 Message Transfer
+      description: |
+        TS 29.518 §5.2.2.3.1 (N1N2MessageTransfer service operation),
+        resource §6.1.3.5.2, POST §6.1.3.5.3.1. ueContextId is the
+        UE's SUPI for the SM flows in scope.
+      parameters:
+        - name: ueContextId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          multipart/related:
+            schema:
+              type: object
+              properties:
+                jsonData: { $ref: '#/components/schemas/N1N2MessageTransferReqData' }
+                binaryDataN1Message: { type: string, format: binary }
+                binaryDataN2Information: { type: string, format: binary }
+      responses:
+        '200':
+          description: |
+            TS 29.518 §5.2.2.3.1 — transfer initiated towards UE / AN.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/N1N2MessageTransferRspData' }
+        '404':
+          description: Unknown UE context (TS 29.518 §6.1.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '409':
+          description: UE in CM-IDLE / not reachable (TS 29.518 §6.1.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '500':
+          description: Internal error (TS 29.518 §6.1.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+  /ue-contexts/{ueContextId}/n1-n2-messages/subscriptions:
+    post:
+      operationId: N1N2MessageSubscribe
+      summary: Subscribe to UE-specific N1/N2 message notifications
+      description: |
+        TS 29.518 §5.2.2.3.3 (N1N2MessageSubscribe service operation).
+        A consumer (e.g. PCF/SMSF) subscribes to be notified of N1/N2
+        messages for the UE; the AMF creates the subscription.
+      parameters:
+        - name: ueContextId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UeN1N2InfoSubscriptionCreateData' }
+      responses:
+        '201':
+          description: |
+            TS 29.518 §5.2.2.3.3 — subscription created. Location carries
+            .../n1-n2-messages/subscriptions/{subscriptionId}.
+          headers:
+            Location:
+              required: true
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UeN1N2InfoSubscriptionCreateData' }
+        '404':
+          description: Unknown UE context (TS 29.518 §6.1.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '500':
+          description: Internal error (TS 29.518 §6.1.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+  /ue-contexts/{ueContextId}/n1-n2-messages/subscriptions/{subscriptionId}:
+    delete:
+      operationId: N1N2MessageUnSubscribe
+      summary: Unsubscribe from UE-specific N1/N2 message notifications
+      description: |
+        TS 29.518 §5.2.2.3.4 (N1N2MessageUnSubscribe service operation).
+        The consumer deletes the N1/N2 message subscription.
+      parameters:
+        - name: ueContextId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: subscriptionId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204':
+          description: TS 29.518 §5.2.2.3.4 — subscription deleted.
+        '404':
+          description: Unknown subscription (TS 29.518 §6.1.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '500':
+          description: Internal error (TS 29.518 §6.1.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+components:
+  schemas:
+
+    UeN1N2InfoSubscriptionCreateData:
+      # TS 29.518 §6.1.6.2.12 — narrowed to the message class + callback.
+      type: object
+      properties:
+        n1MessageClass:      { type: string }
+        n1NotifyCallbackUri: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Uri' }
+        n2InformationClass:  { type: string }
+        n2NotifyCallbackUri: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Uri' }
+
+    N1N2MessageTransferReqData:
+      # TS 29.518 §6.1.6.2.18 — narrowed to synchronous SM transfer.
+      type: object
+      properties:
+        n1MessageContainer: { $ref: '#/components/schemas/N1MessageContainer' }
+        n2InfoContainer:    { $ref: '#/components/schemas/N2InfoContainer' }
+        pduSessionId:       { $ref: 'TS29571_CommonData.yaml#/components/schemas/PduSessionId' }
+        skipInd:            { type: boolean, default: false }
+        lastMsgIndication:  { type: boolean }
+        supportedFeatures:  { $ref: 'TS29571_CommonData.yaml#/components/schemas/SupportedFeatures' }
+
+    N1MessageContainer:
+      # TS 29.518 §6.1.6.2.17.
+      type: object
+      required: [n1MessageClass, n1MessageContent]
+      properties:
+        n1MessageClass:   { $ref: '#/components/schemas/N1MessageClass' }
+        n1MessageContent: { $ref: 'TS29571_CommonData.yaml#/components/schemas/RefToBinaryData' }
+        nfId:             { $ref: 'TS29571_CommonData.yaml#/components/schemas/NfInstanceId' }
+
+    N2InfoContainer:
+      # TS 29.518 §6.1.6.2.15 — narrowed to the SM information class.
+      type: object
+      required: [n2InformationClass]
+      properties:
+        n2InformationClass: { $ref: '#/components/schemas/N2InformationClass' }
+        smInfo:             { $ref: '#/components/schemas/N2SmInformation' }
+
+    N2SmInformation:
+      # TS 29.518 §6.1.6.2.26.
+      type: object
+      required: [pduSessionId]
+      properties:
+        pduSessionId:  { $ref: 'TS29571_CommonData.yaml#/components/schemas/PduSessionId' }
+        n2InfoContent: { $ref: '#/components/schemas/N2InfoContent' }
+        sNssai:        { $ref: 'TS29571_CommonData.yaml#/components/schemas/Snssai' }
+
+    N2InfoContent:
+      # TS 29.518 §6.1.6.2.27.
+      type: object
+      required: [ngapData]
+      properties:
+        ngapMessageType: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Uinteger' }
+        ngapIeType:      { $ref: '#/components/schemas/NgapIeType' }
+        ngapData:        { $ref: 'TS29571_CommonData.yaml#/components/schemas/RefToBinaryData' }
+
+    N1N2MessageTransferRspData:
+      # TS 29.518 §6.1.6.2.19.
+      type: object
+      required: [cause]
+      properties:
+        cause:             { $ref: '#/components/schemas/N1N2MessageTransferCause' }
+        supportedFeatures: { $ref: 'TS29571_CommonData.yaml#/components/schemas/SupportedFeatures' }
+
+    N1MessageClass:
+      # TS 29.518 §6.1.6.3.5 — narrowed to 5GMM + SM.
+      type: string
+      enum: [5GMM, SM]
+
+    N2InformationClass:
+      # TS 29.518 §6.1.6.3.4 — narrowed to SM.
+      type: string
+      enum: [SM]
+
+    NgapIeType:
+      # TS 29.518 §6.1.6.3.17 — narrowed to session resource transfers.
+      type: string
+      enum: [PDU_RES_SETUP_REQ, PDU_RES_REL_CMD, PDU_RES_MOD_REQ]
+
+    N1N2MessageTransferCause:
+      # TS 29.518 §6.1.6.3.6 — narrowed to the synchronous outcomes.
+      type: string
+      enum:
+        - N1_N2_TRANSFER_INITIATED
+        - ATTEMPTING_TO_REACH_UE
+        - N1_MSG_NOT_TRANSFERRED
+        - N2_MSG_NOT_TRANSFERRED

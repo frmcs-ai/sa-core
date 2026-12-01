@@ -1,0 +1,208 @@
+# Ngmlc_Location — GMLC location service.
+#
+# LOCAL spec: specs/3gpp/ts_129515v190500p.pdf §5.2.2 (operations) +
+# §6.1.5 (data model). GAD shapes come from
+# specs/3gpp/ts_129572v190600p.pdf §6.1.6.2 (shared LCS types).
+#
+# Slice-1 scope: the immediate location query — ProvideLocation
+# (TS 29.515 §5.2.2.2). A NF consumer (NEF/AMF/NWDAF) asks the GMLC
+# for the current location of a target UE; the GMLC answers with a
+# geographic estimate. Deferred-location (LDR) subscriptions,
+# LocationUpdate/CancelLocation, EventNotify and the group-of-UEs
+# variants are later slices. The GMLC holds no per-request server
+# state — the operation is a stateless request/response, so any
+# replica can answer.
+#
+# Every operation and schema carries a "TS 29.515/29.572 §x.y" cite so
+# tools/speccheck can confirm the local PDF contains that clause.
+
+openapi: 3.0.3
+info:
+  title: Ngmlc_Location
+  version: "1.2.0-rel19"
+  description: |
+    GMLC — location services (TS 29.515 §5.2). Hand-curated from the
+    local 3GPP PDF; narrowed to the ProvideLocation query.
+  x-spec-source: specs/3gpp/ts_129515v190500p.pdf
+  x-spec-section: "TS 29.515 §5.2.2"
+
+servers:
+  - url: '{apiRoot}/ngmlc-loc/v1'
+    variables:
+      apiRoot:
+        default: https://example.com
+        description: TS 29.501 §6.1 — apiRoot.
+
+paths:
+
+  /provide-location:
+    post:
+      operationId: ProvideLocation
+      summary: Provide the current location of a target UE
+      description: |
+        TS 29.515 §5.2.2.2 (Ngmlc_Location_ProvideLocation). The
+        consumer posts the target identity + requested QoS; the GMLC
+        returns the location estimate.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InputData' }
+      responses:
+        '200':
+          description: TS 29.515 §5.2.2.2.2 — location returned.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LocationDataExt' }
+        '400':
+          description: Bad request (TS 29.515 §6.1.6.3).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '404':
+          description: Target UE not found (TS 29.515 §6.1.6.3).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '500':
+          description: Internal error (TS 29.515 §6.1.6.3).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+  /loc-update-subs:
+    post:
+      operationId: LocationUpdateSubscribe
+      summary: Subscribe to UE location-information updates (deferred 5GC-MO-LR)
+      description: |
+        TS 29.515 §5.2.2.7 (Ngmlc_Location_LocationUpdateSubscribe). A
+        consumer subscribes to receive notifications when the target
+        UE's location changes; the GMLC creates the subscription.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LocUpdateSubs' }
+      responses:
+        '201':
+          description: |
+            TS 29.515 §5.2.2.7 — subscription created. Location carries
+            {apiRoot}/ngmlc-loc/v1/loc-update-subs/{subscriptionId}.
+          headers:
+            Location:
+              required: true
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LocUpdateSubs' }
+        '400':
+          description: Bad request (TS 29.515 §6.1.6.3).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '500':
+          description: Internal error (TS 29.515 §6.1.6.3).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+  /loc-update-subs/{subscriptionId}:
+    delete:
+      operationId: LocationUpdateUnsubscribe
+      summary: Cancel a UE location-information update subscription
+      description: |
+        TS 29.515 §5.2.2.8 (Ngmlc_Location_LocationUpdateUnsubscribe).
+        The consumer deletes the deferred-location subscription.
+      parameters:
+        - name: subscriptionId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204':
+          description: TS 29.515 §5.2.2.8 — subscription cancelled.
+        '404':
+          description: Unknown subscriptionId (TS 29.515 §6.1.6.3).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '500':
+          description: Internal error (TS 29.515 §6.1.6.3).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+components:
+  schemas:
+
+    LocUpdateSubs:
+      # TS 29.515 §6.1.5.2.10 — narrowed deferred-location subscription.
+      type: object
+      required: [nfInstanceId, notifUri]
+      properties:
+        nfInstanceId: { $ref: 'TS29571_CommonData.yaml#/components/schemas/NfInstanceId' }
+        notifUri:     { $ref: 'TS29571_CommonData.yaml#/components/schemas/Uri' }
+        supi:         { $ref: 'TS29571_CommonData.yaml#/components/schemas/Supi' }
+        gpsi:         { $ref: 'TS29571_CommonData.yaml#/components/schemas/Gpsi' }
+
+    InputData:
+      # TS 29.515 §6.1.5.2.2 — narrowed to the single-UE query.
+      type: object
+      required: [externalClientType]
+      properties:
+        externalClientType: { $ref: '#/components/schemas/ExternalClientType' }
+        gpsi:               { $ref: 'TS29571_CommonData.yaml#/components/schemas/Gpsi' }
+        supi:               { $ref: 'TS29571_CommonData.yaml#/components/schemas/Supi' }
+        locationQoS:        { $ref: '#/components/schemas/LocationQoS' }
+        supportedGADShapes:
+          type: array
+          items: { $ref: '#/components/schemas/SupportedGADShapes' }
+
+    LocationDataExt:
+      # TS 29.515 §6.1.5.2.20 — narrowed (the LocationData core plus the
+      # combinable extension is collapsed to LocationData here).
+      allOf:
+        - $ref: '#/components/schemas/LocationData'
+
+    LocationData:
+      # TS 29.515 §6.1.5.2.3 — narrowed to the estimate + freshness.
+      type: object
+      properties:
+        gpsi:                     { $ref: 'TS29571_CommonData.yaml#/components/schemas/Gpsi' }
+        supi:                     { $ref: 'TS29571_CommonData.yaml#/components/schemas/Supi' }
+        locationEstimate:         { $ref: '#/components/schemas/GeographicArea' }
+        ageOfLocationEstimate:    { type: integer }
+        timestampOfLocationEstimate: { $ref: 'TS29571_CommonData.yaml#/components/schemas/DateTime' }
+
+    ExternalClientType:
+      # TS 29.515 §6.1.5.2.2 (InputData) — LCS client type, narrowed.
+      type: string
+      enum: [EMERGENCY_SERVICES, VALUE_ADDED_SERVICES, PLMN_OPERATOR_SERVICES, LAWFUL_INTERCEPT_SERVICES]
+
+    LocationQoS:
+      # TS 29.572 §6.1.6.2.13 — requested location QoS, narrowed.
+      type: object
+      properties:
+        lcsQosClass:  { type: string, enum: [BEST_EFFORT, ASSURED, MULTIPLE_QOS] }
+        hAccuracy:    { type: number, format: float }
+
+    SupportedGADShapes:
+      # TS 29.572 §6.1.6.3.4 — GAD shape enum, narrowed to point.
+      type: string
+      enum: [POINT, POINT_UNCERTAINTY_CIRCLE, POINT_ALTITUDE]
+
+    GeographicArea:
+      # TS 29.572 §6.1.6.2.5 — narrowed to a point estimate.
+      type: object
+      required: [shape]
+      properties:
+        shape: { $ref: '#/components/schemas/SupportedGADShapes' }
+        point: { $ref: '#/components/schemas/Point' }
+
+    Point:
+      # TS 29.572 §6.1.6.2.6 — GAD point (geographical coordinates).
+      type: object
+      required: [lat, lon]
+      properties:
+        lat: { type: number, format: double }
+        lon: { type: number, format: double }

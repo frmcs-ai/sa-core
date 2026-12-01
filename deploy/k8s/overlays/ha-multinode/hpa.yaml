@@ -1,0 +1,137 @@
+# Copyright (c) 2026 MakeMyTechnology. All rights reserved.
+#
+# HorizontalPodAutoscalers for the stateless session-path NFs. Every
+# NF externalizes state to UDSF/Postgres, so replicas are fungible.
+# Requires metrics-server (installed by the cluster provisioner).
+# Floors match the overlay's replica counts so the HPA never fights the
+# hard spread contract.
+#
+# READ THIS BEFORE TRUSTING THE CPU TRIGGER
+#
+# CPU is a WEAK signal for these NFs, and for the AMF it is the wrong
+# one. At the 10,000-UE rung the AMF's CPU was idle while registrations
+# failed: the binding resource was its UDSF connection pool. This HPA
+# would have done nothing — and had CPU been high, scaling out would
+# have added replicas each opening more connections to the same
+# saturated store, deepening the queue rather than draining it.
+#
+# The AMF now measures what actually binds it and publishes both the
+# saturation and the NAME of the binding resource
+# (platform/observability/saturation), plus a policy-bounded
+# recommendation that refuses actions which would not help
+# (platform/autoscale). Prefer those:
+#
+#   mmt_nf_saturation_ratio{nf="amf",binding="..."}
+#   mmt_autoscale_desired_replicas{target="amf"}
+#   mmt_autoscale_refusals_total{target="amf",binding="..."}
+#
+# To drive an HPA from them, run a Prometheus Adapter and switch the
+# AMF's metric block to an External metric on
+# mmt_autoscale_desired_replicas. The CPU trigger below is kept as a
+# coarse backstop, NOT as the primary control.
+#
+# HARD BOUND: an AMF set cannot exceed 64 members — the AMF Pointer is
+# 6 bits (TS 23.003 §2.10.1). maxReplicas here must never exceed 64,
+# and past that the answer is another AMF set, not a bigger one
+# (deploy/k8s/overlays/amf-multiset).
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: amf-hpa, namespace: mmt-5gc }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: amf }
+  minReplicas: 3
+  # Well under the 64-member pointer limit; raising this past 64 is
+  # impossible, not merely unwise.
+  maxReplicas: 8
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: smf-hpa, namespace: mmt-5gc }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: smf }
+  minReplicas: 3
+  maxReplicas: 8
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: ausf-hpa, namespace: mmt-5gc }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: ausf }
+  minReplicas: 3
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: udm-hpa, namespace: mmt-5gc }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: udm }
+  minReplicas: 3
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: udr-hpa, namespace: mmt-5gc }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: udr }
+  minReplicas: 3
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: udsf-hpa, namespace: mmt-5gc }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: udsf }
+  minReplicas: 3
+  maxReplicas: 8
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: nrf-hpa, namespace: mmt-5gc }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: nrf }
+  minReplicas: 3
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: pcf-hpa, namespace: mmt-5gc }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: pcf }
+  minReplicas: 3
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: nssf-hpa, namespace: mmt-5gc }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: nssf }
+  minReplicas: 3
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }

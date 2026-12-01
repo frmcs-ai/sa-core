@@ -1,0 +1,401 @@
+# Npcf_PolicyAuthorization — PCF application-session policy.
+#
+# LOCAL spec: specs/3gpp/ts_129514v190600p.pdf §4.2 (operations) +
+# §5.6 (data model).
+#
+# Slice-1 scope: application-session context establishment
+# (TS 29.514 §4.2.2 Create) and termination (§4.2.4 Delete). The AF
+# (nf/af) is the NF service consumer — it requests application-level
+# QoS authorization for a media flow; the PCF authorizes it and folds
+# it into the SM policy decisions the SMF enforces (the north/south
+# bookend to Npcf_SMPolicyControl in the same PCF). Update (§4.2.3),
+# event subscription/notification and the full MediaComponent /
+# MediaSubComponent tree are later slices.
+#
+# Every operation and schema carries a "TS 29.514 §x.y" cite so
+# tools/speccheck can confirm the local PDF contains that clause.
+
+openapi: 3.0.3
+info:
+  title: Npcf_PolicyAuthorization
+  version: "1.4.0-rel19"
+  description: |
+    PCF — application-session policy authorization (TS 29.514 §4.2).
+    Hand-curated from the local 3GPP PDF; narrowed to Create + Delete.
+  x-spec-source: specs/3gpp/ts_129514v190600p.pdf
+  x-spec-section: "TS 29.514 §4.2"
+
+servers:
+  - url: '{apiRoot}/npcf-policyauthorization/v1'
+    variables:
+      apiRoot:
+        default: https://example.com
+        description: TS 29.500 §5.2.4 — apiRoot.
+
+paths:
+
+  /app-sessions:
+    post:
+      operationId: PostAppSessions
+      summary: Create an Individual Application Session Context
+      description: |
+        TS 29.514 §4.2.2 (Npcf_PolicyAuthorization_Create service
+        operation), resource §5.3.2 (Application Sessions collection).
+        The AF posts an AppSessionContext with its service
+        requirements; the PCF creates the context and answers with the
+        authorization data.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AppSessionContext' }
+      responses:
+        '201':
+          description: |
+            TS 29.514 §4.2.2.2 — context created. Location carries
+            {apiRoot}/npcf-policyauthorization/v1/app-sessions/{appSessionId}.
+          headers:
+            Location:
+              required: true
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AppSessionContext' }
+        '400':
+          description: Bad request (TS 29.514 §5.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '403':
+          description: Rejected by policy (TS 29.514 §5.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '500':
+          description: Internal error (TS 29.514 §5.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+      callbacks:
+        eventNotification:
+          '{request.body#/ascReqData/evSubsc/notifUri}':
+            post:
+              operationId: PostAppSessionEventNotification
+              summary: Npcf_PolicyAuthorization event notification
+              description: |
+                TS 29.514 §4.2.5.2 (Npcf_PolicyAuthorization_Notify).
+                When a subscribed user-plane event occurs (e.g. the
+                dedicated QoS flow's resources were successfully
+                allocated or the allocation failed), the PCF POSTs an
+                EventsNotification to the "notifUri" the AF supplied in
+                the "evSubsc" attribute. The AF answers "204 No Content".
+              requestBody:
+                required: true
+                content:
+                  application/json:
+                    schema: { $ref: '#/components/schemas/EventsNotification' }
+              responses:
+                '204':
+                  description: TS 29.514 §4.2.5.2 — notification received.
+                '404':
+                  description: Unknown notification target (TS 29.514 §5.7).
+                  content:
+                    application/problem+json:
+                      schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+  /app-sessions/{appSessionId}:
+    patch:
+      operationId: ModAppSession
+      summary: Modify an Individual Application Session Context
+      description: |
+        TS 29.514 §4.2.3 (Npcf_PolicyAuthorization_Update service
+        operation), modification of service information using HTTP PATCH
+        (§4.2.3.2). The AF modifies the media components / routing of an
+        existing application session; the PCF re-authorizes and updates
+        the PCC rules.
+      parameters:
+        - name: appSessionId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: '#/components/schemas/AppSessionContextUpdateData' }
+      responses:
+        '200':
+          description: TS 29.514 §4.2.3.2 — context modified.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AppSessionContext' }
+        '400':
+          description: Bad request (TS 29.514 §5.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '404':
+          description: Unknown appSessionId (TS 29.514 §5.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '500':
+          description: Internal error (TS 29.514 §5.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+  /app-sessions/{appSessionId}/delete:
+    post:
+      operationId: DeleteAppSession
+      summary: Delete an Individual Application Session Context
+      description: |
+        TS 29.514 §4.2.4 (Npcf_PolicyAuthorization_Delete service
+        operation), resource §5.3.3 custom operation delete. The AF
+        terminates the application session; the PCF removes the
+        authorization.
+      parameters:
+        - name: appSessionId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204':
+          description: TS 29.514 §4.2.4 — context deleted.
+        '404':
+          description: Unknown appSessionId (TS 29.514 §5.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+        '500':
+          description: Internal error (TS 29.514 §5.7).
+          content:
+            application/problem+json:
+              schema: { $ref: 'TS29571_CommonData.yaml#/components/schemas/ProblemDetails' }
+
+components:
+  schemas:
+
+    AppSessionContext:
+      # TS 29.514 §5.6.2.2.
+      type: object
+      properties:
+        ascReqData:  { $ref: '#/components/schemas/AppSessionContextReqData' }
+        ascRespData: { $ref: '#/components/schemas/AppSessionContextRespData' }
+
+    AppSessionContextUpdateData:
+      # TS 29.514 §5.6.2.5 — narrowed to the modifiable service info
+      # (media components + AF app id). PATCH/merge semantics.
+      type: object
+      properties:
+        afAppId: { type: string }
+        medComponents:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/MediaComponent' }
+
+    AppSessionContextReqData:
+      # TS 29.514 §5.6.2.3 — narrowed to the establishment attributes
+      # slice 1 authorizes.
+      type: object
+      required: [notifUri]
+      properties:
+        notifUri:      { $ref: 'TS29571_CommonData.yaml#/components/schemas/Uri' }
+        afAppId:       { type: string }
+        supi:          { $ref: 'TS29571_CommonData.yaml#/components/schemas/Supi' }
+        gpsi:          { $ref: 'TS29571_CommonData.yaml#/components/schemas/Gpsi' }
+        dnn:           { type: string }
+        sliceInfo:     { $ref: 'TS29571_CommonData.yaml#/components/schemas/Snssai' }
+        ueIpv4:        { $ref: 'TS29571_CommonData.yaml#/components/schemas/Ipv4Addr' }
+        afRoutReq:
+          # TS 29.514 §5.6.2.3 "afRoutReq" — AF influence on traffic
+          # routing for the whole service (§4.2.2.8: provided "either
+          # within AppSessionContextReqData ... or within the
+          # 'medComponents' attribute"; the media-component level takes
+          # precedence).
+          $ref: '#/components/schemas/AfRoutingRequirement'
+        medComponents:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/MediaComponent' }
+        evSubsc:
+          # TS 29.514 §5.6.2.3 "evSubsc" — EventsSubscReqData. The AF
+          # subscribes to user-plane events (§4.2.2.5): the "events" to
+          # notify and the "notifUri" where the PCF addresses the
+          # Npcf_PolicyAuthorization_Notify service operation (§4.2.5).
+          $ref: '#/components/schemas/EventsSubscReqData'
+        mcpttId:
+          # TS 29.514 §4.2.2.19 "Invocation of MCPTT" — indicates the
+          # Individual Application Session Context relates to an MCPTT
+          # session with priority call; with "resPrio" the PCF ensures
+          # the MCPTT session is prioritized (TS 29.512).
+          type: string
+        mcVideoId:
+          # TS 29.514 §4.2.2.20 "Invocation of MCVideo" — MCVideo
+          # counterpart of "mcpttId".
+          type: string
+        mcDataId:
+          # MCData counterpart (TS 23.282 mission-critical data). TS
+          # 29.514 has no standardized MCData invocation attribute;
+          # this internal-AF field lets the PCF derive the MC data 5QI
+          # (70, TS 23.501 Table 5.7.4-1) for an MCData session,
+          # mirroring the §4.2.2.19/§4.2.2.20 MCPTT/MCVideo pattern.
+          type: string
+        resPrio:
+          # TS 29.514 §5.6.2.3 "resPrio" — reservation priority of the
+          # AF session; enumeration §5.6.3.4 (PRIO_1 lowest … PRIO_16
+          # highest, absent ⇒ PRIO_1 per §4.2.2.2).
+          $ref: '#/components/schemas/ReservPriority'
+        suppFeat:      { $ref: 'TS29571_CommonData.yaml#/components/schemas/SupportedFeatures' }
+
+    ReservPriority:
+      # TS 29.514 §5.6.3.4 (Table 5.6.3.4-1) — reservation priority.
+      # PRIO_1 is the LOWEST priority, PRIO_16 the HIGHEST.
+      type: string
+      enum: [PRIO_1, PRIO_2, PRIO_3, PRIO_4, PRIO_5, PRIO_6, PRIO_7, PRIO_8,
+             PRIO_9, PRIO_10, PRIO_11, PRIO_12, PRIO_13, PRIO_14, PRIO_15, PRIO_16]
+
+    EventsSubscReqData:
+      # TS 29.514 §5.6.2.6 (Table 5.6.2.6-1) — narrowed to the event
+      # subscription core: the "events" (AfEventSubscription list) and
+      # the "notifUri" where the PCF sends the Npcf_PolicyAuthorization_
+      # Notify (§4.2.2.5).
+      type: object
+      required: [events]
+      properties:
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/AfEventSubscription' }
+          minItems: 1
+        notifUri: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Uri' }
+
+    AfEventSubscription:
+      # TS 29.514 §5.6.2.10 (Table 5.6.2.10-1) — one subscribed event.
+      type: object
+      required: [event]
+      properties:
+        event: { $ref: '#/components/schemas/AfEvent' }
+
+    AfEvent:
+      # TS 29.514 §5.6.3.7 (Table 5.6.3.7-1) — narrowed to the
+      # resource-allocation outcome events the AF gates SIP
+      # preconditions on: SUCCESSFUL_RESOURCES_ALLOCATION (the QoS flow
+      # was admitted), FAILED_RESOURCES_ALLOCATION (it was refused/
+      # removed) and QOS_NOTIF (GBR QoS-flow status notification).
+      type: string
+      enum:
+        - SUCCESSFUL_RESOURCES_ALLOCATION
+        - FAILED_RESOURCES_ALLOCATION
+        - QOS_NOTIF
+
+    EventsNotification:
+      # TS 29.514 §5.6.2.9 (Table 5.6.2.9-1) — the body the PCF POSTs to
+      # the AF's notifUri via Npcf_PolicyAuthorization_Notify (§4.2.5.2).
+      # Narrowed to the correlation attributes: the app-session URI
+      # ("evSubsUri") and the per-event notifications ("evNotifs").
+      type: object
+      required: [evNotifs]
+      properties:
+        evSubsUri: { $ref: 'TS29571_CommonData.yaml#/components/schemas/Uri' }
+        evNotifs:
+          type: array
+          items: { $ref: '#/components/schemas/AfEventNotification' }
+          minItems: 1
+
+    AfEventNotification:
+      # TS 29.514 §5.6.2.11 (Table 5.6.2.11-1) — one notified event and
+      # the affected service data flows.
+      type: object
+      required: [event]
+      properties:
+        event: { $ref: '#/components/schemas/AfEvent' }
+        flows:
+          type: array
+          items: { $ref: '#/components/schemas/Flows' }
+          minItems: 1
+
+    Flows:
+      # TS 29.514 §5.6.2.21 (Table 5.6.2.21-1) — narrowed to the media
+      # component identity of the affected flows: the media component
+      # number ("medCompN") and the affected flow numbers ("fNums").
+      type: object
+      required: [medCompN]
+      properties:
+        medCompN: { type: integer }
+        fNums:
+          type: array
+          items: { type: integer }
+          minItems: 1
+
+    AppSessionContextRespData:
+      # TS 29.514 §5.6.2.4 — narrowed.
+      type: object
+      properties:
+        servAuthInfo: { $ref: '#/components/schemas/ServAuthInfo' }
+        suppFeat:     { $ref: 'TS29571_CommonData.yaml#/components/schemas/SupportedFeatures' }
+
+    MediaComponent:
+      # TS 29.514 §5.6.2.7 — narrowed to the media-flow QoS knobs the
+      # PCF turns into PCC rules, now including the media
+      # subcomponents ("medSubComps", §5.6.2.8) that carry the IP flow
+      # descriptions the PCF projects into SDF templates.
+      type: object
+      required: [medCompN]
+      properties:
+        medCompN: { type: integer }
+        afRoutReq:
+          # TS 29.514 §5.6.2.7 "afRoutReq" — per-media-component AF
+          # routing requirement; takes precedence over the
+          # AppSessionContextReqData-level one.
+          $ref: '#/components/schemas/AfRoutingRequirement'
+        fStatus:  { $ref: '#/components/schemas/FlowStatus' }
+        marBwUl:  { $ref: 'TS29571_CommonData.yaml#/components/schemas/BitRate' }
+        marBwDl:  { $ref: 'TS29571_CommonData.yaml#/components/schemas/BitRate' }
+        medType:  { $ref: '#/components/schemas/MediaType' }
+        medSubComps:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/MediaSubComponent' }
+
+    MediaSubComponent:
+      # TS 29.514 §5.6.2.8 (Table 5.6.2.8-1) — narrowed to the IP flow
+      # attributes: "fNum" (ordinal of the service data flow), "fDescs"
+      # (1..2 IPFilterRule flow descriptions, UL and/or DL), flow
+      # status and per-flow bandwidths.
+      type: object
+      required: [fNum]
+      properties:
+        fNum: { type: integer }
+        fDescs:
+          type: array
+          items: { type: string }
+          minItems: 1
+          maxItems: 2
+        fStatus: { $ref: '#/components/schemas/FlowStatus' }
+        marBwUl: { $ref: 'TS29571_CommonData.yaml#/components/schemas/BitRate' }
+        marBwDl: { $ref: 'TS29571_CommonData.yaml#/components/schemas/BitRate' }
+
+    AfRoutingRequirement:
+      # TS 29.514 §5.6.2.13 (Table 5.6.2.13-1) — narrowed to the
+      # influence-on-traffic-routing core (§4.2.2.8): the
+      # "routeToLocs" DNAI list (each entry a DNAI plus routeProfId
+      # and/or routeInfo) and the application-relocation indication.
+      type: object
+      properties:
+        appReloc: { type: boolean }
+        routeToLocs:
+          type: array
+          items: { $ref: 'TS29571_CommonData.yaml#/components/schemas/RouteToLocation' }
+          minItems: 1
+
+    ServAuthInfo:
+      # TS 29.514 §5.6.3.x — authorization outcome.
+      type: string
+      enum: [TP_NOT_KNOWN, TP_EXPIRED, TP_NOT_YET_OCURRED, NOT_PROVIDED]
+
+    FlowStatus:
+      # TS 29.514 §5.6.3.6.
+      type: string
+      enum: [ENABLED-UPLINK, ENABLED-DOWNLINK, ENABLED, DISABLED, REMOVED]
+
+    MediaType:
+      # TS 29.514 §5.6.3.5.
+      type: string
+      enum: [AUDIO, VIDEO, DATA, APPLICATION, CONTROL, TEXT, MESSAGE, OTHER]

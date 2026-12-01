@@ -1,0 +1,9 @@
+# Opt-in ONLY. Not referenced by ../../base — see README.md for why.
+#
+#   kubectl apply -k deploy/k8s/interop/n2lb
+#
+# or add `- ../../interop/n2lb` to an overlay's resources.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - n2lb.yaml

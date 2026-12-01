@@ -1,0 +1,69 @@
+{
+  "recommendation": {
+    "large_bare_metal_min_ram_gb": 32,
+    "medium_vm_min_ram_gb": 16,
+    "small_vm_min_ram_gb": 4
+  },
+  "presets": [
+    {
+      "id": "minimal",
+      "name": "Minimal",
+      "description": "Lowest memory. Suitable for dev/CI.",
+      "mbuf_pool_size": 2048,
+      "rx_ring_size": 128,
+      "tx_ring_size": 128,
+      "tun_queue_len": 500,
+      "gtpu_rcv_buf": 212992,
+      "gtpu_snd_buf": 212992,
+      "netdev_backlog": 1000
+    },
+    {
+      "id": "small_vm",
+      "name": "Small VM",
+      "description": "1-2 vCPU, 2-4 GB RAM. Good for lab/PoC.",
+      "mbuf_pool_size": 8192,
+      "rx_ring_size": 256,
+      "tx_ring_size": 256,
+      "tun_queue_len": 1000,
+      "gtpu_rcv_buf": 425984,
+      "gtpu_snd_buf": 425984,
+      "netdev_backlog": 2000
+    },
+    {
+      "id": "medium_vm",
+      "name": "Medium VM",
+      "description": "4-8 vCPU, 8-16 GB RAM. Integration testing.",
+      "mbuf_pool_size": 16384,
+      "rx_ring_size": 512,
+      "tx_ring_size": 512,
+      "tun_queue_len": 2000,
+      "gtpu_rcv_buf": 1048576,
+      "gtpu_snd_buf": 1048576,
+      "netdev_backlog": 4000
+    },
+    {
+      "id": "large_bare_metal",
+      "name": "Large Bare Metal",
+      "description": "16+ cores, 32+ GB RAM, DPDK-capable NIC.",
+      "mbuf_pool_size": 65536,
+      "rx_ring_size": 1024,
+      "tx_ring_size": 1024,
+      "tun_queue_len": 5000,
+      "gtpu_rcv_buf": 4194304,
+      "gtpu_snd_buf": 4194304,
+      "netdev_backlog": 10000
+    },
+    {
+      "id": "xeon_sriov",
+      "name": "Xeon Platinum SR-IOV",
+      "description": "Xeon Platinum class with SR-IOV/vfio-pci. Consider PMD.",
+      "mbuf_pool_size": 131072,
+      "rx_ring_size": 2048,
+      "tx_ring_size": 2048,
+      "tun_queue_len": 10000,
+      "gtpu_rcv_buf": 8388608,
+      "gtpu_snd_buf": 8388608,
+      "netdev_backlog": 20000
+    }
+  ]
+}

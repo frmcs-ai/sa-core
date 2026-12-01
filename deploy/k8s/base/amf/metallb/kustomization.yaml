@@ -1,0 +1,24 @@
+# Copyright (c) 2026 MakeMyTechnology. All rights reserved.
+#
+# The AMF's MetalLB IPAddressPool + L2Advertisement, packaged as a
+# KUSTOMIZE DIRECTORY rather than a loose file.
+#
+# WHY A DIRECTORY. Kustomize refuses to load a FILE that sits outside
+# the kustomization root it is building ("security; file ... is not in
+# or below ..."), while a DIRECTORY outside the root is fine — which is
+# how every overlay already reaches `../../base`. The prod and dev
+# overlays listed `../../base/amf/metallb.yaml` directly, so BOTH
+# OVERLAYS FAILED TO RENDER AT ALL; the local overlay had already hit
+# this and worked around it with a comment telling the operator to
+# `kubectl apply -f` the file by hand. One directory fixes all three
+# and keeps the resource in the kustomize graph where deletions and
+# name references still track it.
+#
+# It stays OUT of base/amf/kustomization.yaml on purpose: MetalLB CRs
+# live in metallb-system and are typically managed cluster-wide, so an
+# overlay that owns the pool opts in, and a cluster using an external
+# LB (cloud, BGP, F5) simply never references this directory.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - metallb.yaml

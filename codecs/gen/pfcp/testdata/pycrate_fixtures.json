@@ -1,0 +1,140 @@
+[
+  {
+    "name": "HeartbeatRequest",
+    "py_name": "PFCPHeartbeatReq",
+    "message_type": null,
+    "hex": "2001000c000000000060000400000000"
+  },
+  {
+    "name": "HeartbeatResponse",
+    "py_name": "PFCPHeartbeatResp",
+    "message_type": null,
+    "hex": "2002000c000000000060000400000000"
+  },
+  {
+    "name": "PFDManagementRequest",
+    "py_name": "PFCPPFDManagementReq",
+    "message_type": null,
+    "hex": "2003000400000000"
+  },
+  {
+    "name": "PFDManagementResponse",
+    "py_name": "PFCPPFDManagementResp",
+    "message_type": null,
+    "hex": "20040009000000000013000100"
+  },
+  {
+    "name": "AssociationSetupRequest",
+    "py_name": "PFCPAssociationSetupReq",
+    "message_type": null,
+    "hex": "20050015000000000060000400000000003c00050000000000"
+  },
+  {
+    "name": "AssociationSetupResponse",
+    "py_name": "PFCPAssociationSetupResp",
+    "message_type": null,
+    "hex": "2006001a0000000000600004000000000013000100003c00050000000000"
+  },
+  {
+    "name": "AssociationUpdateRequest",
+    "py_name": "PFCPAssociationUpdateReq",
+    "message_type": null,
+    "hex": "2007000d00000000003c00050000000000"
+  },
+  {
+    "name": "AssociationUpdateResponse",
+    "py_name": "PFCPAssociationUpdateResp",
+    "message_type": null,
+    "hex": "20080012000000000013000100003c00050000000000"
+  },
+  {
+    "name": "AssociationReleaseRequest",
+    "py_name": "PFCPAssociationReleaseReq",
+    "message_type": null,
+    "hex": "2009000d00000000003c00050000000000"
+  },
+  {
+    "name": "AssociationReleaseResponse",
+    "py_name": "PFCPAssociationReleaseResp",
+    "message_type": null,
+    "hex": "200a0012000000000013000100003c00050000000000"
+  },
+  {
+    "name": "VersionNotSupportedResponse",
+    "py_name": "PFCPVersionNotSupportedResp",
+    "message_type": null,
+    "hex": "200b000400000000"
+  },
+  {
+    "name": "NodeReportRequest",
+    "py_name": "PFCPNodeReportReq",
+    "message_type": null,
+    "hex": "200c001200000000003c000500000000000065000100"
+  },
+  {
+    "name": "NodeReportResponse",
+    "py_name": "PFCPNodeReportResp",
+    "message_type": null,
+    "hex": "200d0012000000000013000100003c00050000000000"
+  },
+  {
+    "name": "SessionSetDeletionRequest",
+    "py_name": "PFCPSessionSetDeletionReq",
+    "message_type": null,
+    "hex": "200e000d00000000003c00050000000000"
+  },
+  {
+    "name": "SessionSetDeletionResponse",
+    "py_name": "PFCPSessionSetDeletionResp",
+    "message_type": null,
+    "hex": "200f0012000000000013000100003c00050000000000"
+  },
+  {
+    "name": "SessionEstablishmentRequest",
+    "py_name": "PFCPSessionEstablishmentReq",
+    "message_type": null,
+    "hex": "2132004f000000000000000000000000003900090000000000000000000003000e006c000400000000002c00020000003c0005000000000000010017003800020000001d000400000000000200050014000100"
+  },
+  {
+    "name": "SessionEstablishmentResponse",
+    "py_name": "PFCPSessionEstablishmentResp",
+    "message_type": null,
+    "hex": "2133001a0000000000000000000000000013000100003c00050000000000"
+  },
+  {
+    "name": "SessionModificationRequest",
+    "py_name": "PFCPSessionModificationReq",
+    "message_type": null,
+    "hex": "2134000c000000000000000000000000"
+  },
+  {
+    "name": "SessionModificationResponse",
+    "py_name": "PFCPSessionModificationResp",
+    "message_type": null,
+    "hex": "213500110000000000000000000000000013000100"
+  },
+  {
+    "name": "SessionDeletionRequest",
+    "py_name": "PFCPSessionDeletionReq",
+    "message_type": null,
+    "hex": "2136000c000000000000000000000000"
+  },
+  {
+    "name": "SessionDeletionResponse",
+    "py_name": "PFCPSessionDeletionResp",
+    "message_type": null,
+    "hex": "213700110000000000000000000000000013000100"
+  },
+  {
+    "name": "SessionReportRequest",
+    "py_name": "PFCPSessionReportReq",
+    "message_type": null,
+    "hex": "213800110000000000000000000000000027000100"
+  },
+  {
+    "name": "SessionReportResponse",
+    "py_name": "PFCPSessionReportResp",
+    "message_type": null,
+    "hex": "213900110000000000000000000000000013000100"
+  }
+]

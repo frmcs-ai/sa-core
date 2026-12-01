@@ -1,0 +1,128 @@
+# Copyright (c) 2026 MakeMyTechnology. All rights reserved.
+#
+# ha-multinode-prod-pgdirect — the A LEG of the pooler A/B.
+#
+# # WHY THIS OVERLAY EXISTS
+#
+# The 600/s GREEN result in `scaling/core/10k-cp/RESULTS.md` was measured
+# with every NF talking DIRECTLY to Postgres. `ha-multinode-prod` now
+# inherits the PgBouncer pooler (infrastructure audit item 6), so a cold
+# bring-up today measures a materially different core than the one that
+# produced the baseline. Comparing the two numbers without saying so
+# would attribute to the pooler whatever the rig, the images or the
+# run-to-run spread actually did.
+#
+# So the rung runs twice on ONE cluster:
+#
+#   A leg — this overlay. Runtime traffic goes direct to
+#           postgres-ha-rw, exactly as the baseline did. Its job is to
+#           REPRODUCE 600/s and prove the rig is sane before any claim
+#           about the pooler is made.
+#   B leg — plain `ha-multinode-prod`. Runtime traffic goes through
+#           PgBouncer. The delta against the A leg is then attributable.
+#
+# # WHAT THIS DOES *NOT* DO
+#
+# It does not delete the Pooler. Tearing down and recreating a CNPG
+# Pooler between legs would change more than the variable under test —
+# the database's own connection history, the CNPG operator's
+# reconciliation, and the timing of when backends were established. The
+# pooler simply sits idle through the A leg. Flipping legs is then three
+# ConfigMap values and a rollout restart, which is the smallest possible
+# difference between two measurements.
+#
+# It also does not touch the SBI. The h2c server wrapper is
+# unconditional and inert until a client opts in, and MMT_SBI_H2C is
+# unset in both legs, so HTTP/1.1 is the transport for the whole A/B.
+# One variable at a time.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: mmt-5gc
+
+resources:
+  - ../ha-multinode-prod
+
+patches:
+  # Revert exactly the three coordinated values the pooler introduced,
+  # per NF, and nothing else.
+  #
+  #   PG_DSN             -> required Secret key PG_DSN_DIRECT
+  #   PG_QUERY_EXEC_MODE -> removed, so pgx uses its own default
+  #                         (cache_statement, named server-side prepared
+  #                         statements) — correct against a real
+  #                         Postgres and what the baseline ran
+  #   PG_MIN_CONNS       -> removed, so platform/db's default of 2
+  #                         applies, again as the baseline ran
+  #
+  # PG_MIGRATE_DSN stays on its separately required direct Secret key,
+  # identical to the pooled leg. Only the runtime key selection changes.
+  - target: { kind: Deployment, name: nrf }
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: nrf }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: nrf
+                env:
+                  - name: PG_DSN
+                    valueFrom:
+                      secretKeyRef:
+                        name: nrf-postgres-dsns
+                        key: PG_DSN_DIRECT
+                        optional: false
+  - target: { kind: ConfigMap, name: nrf-config }
+    patch: |-
+      - op: remove
+        path: /data/PG_QUERY_EXEC_MODE
+      - op: remove
+        path: /data/PG_MIN_CONNS
+  - target: { kind: Deployment, name: smf }
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: smf }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: smf
+                env:
+                  - name: PG_DSN
+                    valueFrom:
+                      secretKeyRef:
+                        name: smf-postgres-dsns
+                        key: PG_DSN_DIRECT
+                        optional: false
+  - target: { kind: ConfigMap, name: smf-config }
+    patch: |-
+      - op: remove
+        path: /data/PG_QUERY_EXEC_MODE
+      - op: remove
+        path: /data/PG_MIN_CONNS
+  - target: { kind: Deployment, name: udr }
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: udr }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: udr
+                env:
+                  - name: PG_DSN
+                    valueFrom:
+                      secretKeyRef:
+                        name: udr-postgres-dsns
+                        key: PG_DSN_DIRECT
+                        optional: false
+  - target: { kind: ConfigMap, name: udr-config }
+    patch: |-
+      - op: remove
+        path: /data/PG_QUERY_EXEC_MODE
+      - op: remove
+        path: /data/PG_MIN_CONNS

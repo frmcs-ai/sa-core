@@ -1,0 +1,92 @@
+# Copyright (c) 2026 MakeMyTechnology. All rights reserved.
+#
+# etcd defragmentation.
+#
+# WHY A SEPARATE JOB. Auto-compaction discards old revisions LOGICALLY,
+# but the backend file keeps its high-water mark — the freed pages are
+# reused, never returned. A store that has been compacted down to a few
+# megabytes of live data can still sit at gigabytes on disk and still
+# trip --quota-backend-bytes, at which point etcd goes READ-ONLY
+# cluster-wide and the AMF Set can no longer lease pointers.
+#
+# So compaction bounds what is RETAINED and defrag bounds what is
+# OCCUPIED. Configuring one without the other leaves the quota reachable.
+#
+# ONE MEMBER AT A TIME, deliberately. Defrag blocks the member it runs
+# on — it holds an exclusive lock on the backend for its duration, and a
+# multi-gigabyte store can take tens of seconds. Defragging the whole
+# cluster at once would stall every member simultaneously and take the
+# AMF Set's pointer leases with it. Serially, the Raft quorum survives:
+# the two other members keep serving while one is busy.
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: etcd-defrag
+  namespace: mmt-5gc
+spec:
+  # Weekly, off-peak. Defrag is maintenance, not a control loop —
+  # running it often costs the stall without reclaiming more, because
+  # compaction has already bounded the revisions.
+  schedule: "17 3 * * 0"
+  concurrencyPolicy: Forbid          # a second defrag while one runs is
+                                     # exactly the simultaneous stall
+                                     # this design avoids
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          nodeSelector: { mmt.io/pool: state }
+          tolerations:
+            - { key: mmt.io/pool, operator: Equal, value: state, effect: NoSchedule }
+          containers:
+            - name: defrag
+              image: gcr.io/etcd-development/etcd:v3.5.16
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  DOM="etcd-headless.mmt-5gc.svc.cluster.local"
+                  RC=0
+                  for i in 0 1 2; do
+                    EP="http://etcd-$i.$DOM:2379"
+
+                    # Skip a member that is not answering rather than
+                    # failing the whole run: defragging the remaining
+                    # healthy members is strictly better than defragging
+                    # none, and a down member has no fragmentation to
+                    # reclaim anyway.
+                    if ! etcdctl --endpoints="$EP" endpoint health >/dev/null 2>&1; then
+                      echo "etcd-$i: not healthy, skipping"
+                      RC=1
+                      continue
+                    fi
+
+                    BEFORE=$(etcdctl --endpoints="$EP" endpoint status \
+                               -w fields 2>/dev/null | awk -F'"' '/DbSize/{print $2}' | head -1)
+                    echo "etcd-$i: defragmenting (was ${BEFORE:-unknown})"
+                    etcdctl --endpoints="$EP" defrag --command-timeout=120s
+                    AFTER=$(etcdctl --endpoints="$EP" endpoint status \
+                              -w fields 2>/dev/null | awk -F'"' '/DbSize/{print $2}' | head -1)
+                    echo "etcd-$i: done (now ${AFTER:-unknown})"
+
+                    # A NOSPACE alarm survives the defrag that fixed its
+                    # cause: etcd keeps the store read-only until the
+                    # alarm is explicitly disarmed. Clearing it here is
+                    # the difference between "defrag ran" and "writes
+                    # work again".
+                    if etcdctl --endpoints="$EP" alarm list 2>/dev/null | grep -q NOSPACE; then
+                      echo "etcd-$i: clearing NOSPACE alarm after defrag"
+                      etcdctl --endpoints="$EP" alarm disarm
+                    fi
+                  done
+                  etcdctl --endpoints="http://etcd-0.$DOM:2379" endpoint status -w table || true
+                  exit $RC
+              resources:
+                requests: { cpu: 100m, memory: 128Mi }
+                limits:   { cpu: 500m, memory: 512Mi }

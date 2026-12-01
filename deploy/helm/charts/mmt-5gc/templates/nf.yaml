@@ -1,0 +1,136 @@
+{{/* Copyright (c) 2026 MakeMyTechnology. All rights reserved. */}}
+{{/*
+  Generic NF renderer. Ranges over .Values.nfs (generated from the kustomize
+  base by deploy/helm/gen-values.py) and emits, per NF: its ConfigMap(s), a
+  Deployment or StatefulSet, and its Service(s). Fidelity comes from the
+  generated values; keep this template mechanical.
+*/}}
+{{- $ns := .Values.global.namespace -}}
+{{- $pull := .Values.global.imagePullPolicy -}}
+{{- if and .Values.global.logging.strict (not .Values.global.logging.secretName) -}}
+{{- fail "global.logging.secretName is required when global.logging.strict=true" -}}
+{{- end -}}
+{{- range $name, $nf := .Values.nfs }}
+{{- $labels := dict "name" $name "root" $ }}
+{{- /* An NF the operator profile disables (enabled: false) renders nothing: no
+     ConfigMap, workload or Service. Needed where an image is not built for a
+     posture (e.g. N3IWF in a lab without non-3GPP access). */}}
+{{- /* sprig `default` treats false as empty, so the key must be tested explicitly. */}}
+{{- if or (not (hasKey $nf "enabled")) $nf.enabled }}
+{{- range $cmName, $cmData := ($nf.configMaps | default dict) }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $cmName }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "mmt5gc.labels" $labels | nindent 4 }}
+{{- if $cmData }}
+data:
+  {{- toYaml $cmData | nindent 2 }}
+{{- end }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: {{ $nf.workload | default "Deployment" }}
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "mmt5gc.labels" $labels | nindent 4 }}
+spec:
+  replicas: {{ if and $.Values.global.replicaOverride (ne ($nf.strategy | default "") "Recreate") }}{{ $.Values.global.replicaOverride }}{{ else }}{{ $nf.replicas | default 1 }}{{ end }}
+{{- if eq ($nf.workload | default "Deployment") "StatefulSet" }}
+  serviceName: {{ $name }}
+{{- end }}
+{{- if and (eq ($nf.workload | default "Deployment") "Deployment") $nf.strategy }}
+  strategy:
+    type: {{ $nf.strategy }}
+{{- end }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  template:
+    metadata:
+      labels:
+        {{- include "mmt5gc.labels" $labels | nindent 8 }}
+    spec:
+      containers:
+        - name: {{ $name }}
+          image: {{ $nf.image }}
+          imagePullPolicy: {{ $pull }}
+{{- with $nf.ports }}
+          ports:
+            {{- toYaml . | nindent 12 }}
+{{- end }}
+          env:
+            - { name: LOG_LEVEL, value: {{ $.Values.global.logging.level | quote }} }
+            - { name: LOG_FORMAT, value: {{ $.Values.global.logging.format | quote }} }
+            - { name: LOG_PII, value: {{ $.Values.global.logging.pii | quote }} }
+            - { name: LOG_SOURCE, value: {{ $.Values.global.logging.source | quote }} }
+            - { name: LOG_BUFFER, value: {{ $.Values.global.logging.buffer | quote }} }
+            - { name: LOG_STRICT, value: {{ $.Values.global.logging.strict | quote }} }
+{{- with $nf.env }}
+            {{- toYaml . | nindent 12 }}
+{{- end }}
+{{- if or $nf.envFrom $.Values.global.logging.secretName }}
+          envFrom:
+{{- with $nf.envFrom }}
+            {{- toYaml . | nindent 12 }}
+{{- end }}
+{{- with $.Values.global.logging.secretName }}
+            - secretRef:
+                name: {{ . }}
+                optional: false
+{{- end }}
+{{- end }}
+{{- with $nf.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+{{- end }}
+{{- with $nf.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+{{- end }}
+{{- with $nf.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+{{- end }}
+{{- with $nf.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+{{- end }}
+{{- with $nf.volumeMounts }}
+          volumeMounts:
+            {{- toYaml . | nindent 12 }}
+{{- end }}
+{{- with $nf.volumes }}
+      volumes:
+        {{- toYaml . | nindent 8 }}
+{{- end }}
+{{- range $svc := ($nf.services | default list) }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $svc.name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "mmt5gc.labels" $labels | nindent 4 }}
+{{- with $svc.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+{{- end }}
+spec:
+  type: {{ $svc.type | default "ClusterIP" }}
+{{- if $svc.sessionAffinity }}
+  sessionAffinity: {{ $svc.sessionAffinity }}
+{{- end }}
+  selector:
+    app.kubernetes.io/name: {{ $name }}
+  ports:
+    {{- toYaml $svc.ports | nindent 4 }}
+{{- end }}
+{{- end }}
+{{- end }}

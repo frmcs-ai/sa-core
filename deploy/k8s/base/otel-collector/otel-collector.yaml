@@ -1,0 +1,117 @@
+# OpenTelemetry Collector — the OTLP transport the core's telemetry
+# targets. platform/observability/trace exports OTLP to this collector
+# (OTEL_EXPORTER_OTLP_ENDPOINT); it batches and fans out to the backends
+# below. This is the "physical transport" of the OTel→NWDAF bridge
+# (docs/telemetry-analytics.md): the analytics path (LoadSample → DCCF)
+# goes direct via platform/telemetry.Reporter, while traces/metrics for
+# ops flow through here.
+#
+# NFs opt in by pointing OTEL_EXPORTER_OTLP_ENDPOINT at
+# http://otel-collector.mmt-5gc.svc.cluster.local:4318 (an overlay
+# concern — not forced on every NF here).
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector-config
+  namespace: mmt-5gc
+data:
+  collector.yaml: |
+    receivers:
+      otlp:
+        protocols:
+          grpc: { endpoint: 0.0.0.0:4317 }
+          http: { endpoint: 0.0.0.0:4318 }
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_mib: 384
+        spike_limit_mib: 96
+      batch:
+        send_batch_size: 1024
+        timeout: 2s
+      # Keep aggregate 5G attributes; never let a subscriber id onto the
+      # metric path (defence-in-depth over platform/telemetry semconv).
+      attributes/scrub:
+        actions:
+          - { key: supi, action: delete }
+          - { key: pei, action: delete }
+          - { key: gpsi, action: delete }
+          - { key: imsi, action: delete }
+          - { key: msisdn, action: delete }
+          - { key: imei, action: delete }
+          - { key: suci, action: delete }
+          - { key: guti, action: delete }
+    exporters:
+      debug: { verbosity: normal }
+      # Ops metrics scrape target (Prometheus can scrape :8889/metrics).
+      prometheus:
+        endpoint: 0.0.0.0:8889
+    service:
+      pipelines:
+        logs:
+          receivers: [otlp]
+          processors: [memory_limiter, attributes/scrub, batch]
+          # Replace/extend debug with the environment's durable OTLP,
+          # Loki, OpenSearch, or CloudWatch exporter in an overlay.
+          exporters: [debug]
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter, attributes/scrub, batch]
+          exporters: [debug]
+        metrics:
+          receivers: [otlp]
+          processors: [memory_limiter, attributes/scrub, batch]
+          exporters: [prometheus]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-collector
+  namespace: mmt-5gc
+spec:
+  type: ClusterIP
+  selector:
+    app: otel-collector
+  ports:
+    - { port: 4317, targetPort: 4317, name: otlp-grpc }
+    - { port: 4318, targetPort: 4318, name: otlp-http }
+    - { port: 8889, targetPort: 8889, name: prom-metrics }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-collector
+  namespace: mmt-5gc
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: otel-collector
+  template:
+    metadata:
+      labels:
+        app: otel-collector
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app: otel-collector }
+      containers:
+        - name: otel-collector
+          image: otel/opentelemetry-collector-contrib:0.110.0
+          args: ["--config=/etc/otelcol/collector.yaml"]
+          ports:
+            - { containerPort: 4317, name: otlp-grpc }
+            - { containerPort: 4318, name: otlp-http }
+            - { containerPort: 8889, name: prom-metrics }
+          volumeMounts:
+            - { name: config, mountPath: /etc/otelcol }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits:   { cpu: 500m, memory: 512Mi }
+      volumes:
+        - name: config
+          configMap: { name: otel-collector-config }

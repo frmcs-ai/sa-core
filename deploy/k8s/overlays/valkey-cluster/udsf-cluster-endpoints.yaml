@@ -1,0 +1,26 @@
+# Copyright (c) 2026 MakeMyTechnology. All rights reserved.
+#
+# Switch the UDSF's store client into CLUSTER mode.
+#
+# VALKEY_ENDPOINTS (plural) is the switch: go-redis builds a
+# ClusterClient when it is handed more than one address. The three
+# listed are SEEDS, not the topology — the client issues CLUSTER SLOTS
+# on connect and follows resharding and failover on its own, so growing
+# from 3 shards to 6 needs no change here.
+#
+# VALKEY_ENDPOINT (singular) is deliberately left in place. It is
+# ignored once ENDPOINTS is set, and keeping it means rolling back to
+# the Sentinel store is removing this overlay rather than remembering to
+# restore a value.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: udsf-config
+  namespace: mmt-5gc
+data:
+  VALKEY_ENDPOINTS: >-
+    valkey-cluster-0.valkey-cluster-nodes.mmt-5gc.svc.cluster.local:6379,valkey-cluster-1.valkey-cluster-nodes.mmt-5gc.svc.cluster.local:6379,valkey-cluster-2.valkey-cluster-nodes.mmt-5gc.svc.cluster.local:6379
+  # Keeps every record for one UE on one shard. See
+  # docs/STATE-TIER-SCALING.md and the flag-day warning in
+  # kustomization.yaml.
+  VALKEY_HASH_TAG_RECORDS: "true"

@@ -1,0 +1,38 @@
+# Copyright (c) 2026 MakeMyTechnology. All rights reserved.
+#
+# valkey-cluster — the SHARDED UDSF record store, replacing the
+# single-primary Sentinel pair.
+#
+# Layered on ha-multinode-prod, so the pinned Anuket posture, the state
+# node pool, the UPF fleet and the AMF Set all still apply — this
+# overlay changes ONLY where the UDSF keeps its records.
+#
+# WHY IT MUST LAYER RATHER THAN STAND ALONE. The udsf-config ConfigMap
+# lives in the base, and a kustomize patch only applies to resources the
+# kustomization actually contains. Built standalone this overlay
+# rendered five objects and silently dropped the patch — no error, no
+# warning, and the UDSF would have come up still pointed at the single
+# Sentinel endpoint while every manifest looked correct. Verified by
+# rendering: `kubectl kustomize` must show VALKEY_ENDPOINTS in
+# udsf-config, and there is a check for exactly that below.
+#
+#   kubectl kustomize deploy/k8s/overlays/valkey-cluster | grep VALKEY_ENDPOINTS
+#
+# ⚠ FLAG DAY. Hash tagging changes every key, so records written by the
+# Sentinel deployment are unreachable from the cluster one. UE context
+# is rebuilt by re-registration, so the cost is a re-attach storm rather
+# than data loss — but it IS an outage window. Do not roll under load.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: mmt-5gc
+
+resources:
+  - ../ha-multinode-prod
+  - valkey-cluster.yaml
+  - cluster-init-job.yaml
+
+patches:
+  - path: udsf-cluster-endpoints.yaml
+    target:
+      kind: ConfigMap
+      name: udsf-config

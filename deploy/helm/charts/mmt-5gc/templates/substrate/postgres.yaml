@@ -1,0 +1,101 @@
+# Postgres for UDR (auth_subscription), NRF (nf_profile), and SMF
+# (UE-address allocation).
+#
+# Slice-1 deployment: single replica with three databases (mmt_udr,
+# mmt_nrf, and mmt_smf). Production should swap this for a CNPG-managed cluster
+# with sync replication — leave the StatefulSet name unchanged so the
+# overlay can transparently replace.
+# postgres-cluster-credentials is deliberately NOT rendered by this chart.
+# The operator must provision its username and password keys before install.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+  namespace: {{ .Values.global.namespace }}
+data:
+  init.sql: |
+    -- Three NFs (UDR, NRF, SMF) share this Postgres instance with
+    -- isolated databases — each NF's golang-migrate runner expects
+    -- its own schema_migrations table.
+    CREATE DATABASE mmt_udr;
+    CREATE DATABASE mmt_nrf;
+    CREATE DATABASE mmt_smf;
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: {{ .Values.global.namespace }}
+spec:
+  type: ClusterIP
+  selector:
+    app: postgres
+  ports:
+    - port: 5432
+      targetPort: 5432
+      name: postgres
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: {{ .Values.global.namespace }}
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-cluster-credentials
+                  key: username
+                  optional: false
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-cluster-credentials
+                  key: password
+                  optional: false
+            - name: POSTGRES_DB
+              value: postgres   # bootstrap DB; init.sql adds the rest
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+          readinessProbe:
+            exec:
+              command: ["sh", "-ec", "exec pg_isready -U \"$POSTGRES_USER\""]
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits:   { cpu: 1,    memory: 2Gi }
+      volumes:
+        - name: init
+          configMap:
+            name: postgres-init
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 5Gi

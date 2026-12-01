@@ -1,0 +1,146 @@
+# Copyright (c) 2026 MakeMyTechnology. All rights reserved.
+#
+# Valkey CLUSTER — the sharded UDSF record store.
+#
+# WHY THIS EXISTS. The default ha-multinode store is Sentinel:
+# primary/replica, which gives AVAILABILITY but not capacity. Every
+# write from every NF lands on one primary with a single-threaded
+# command loop, and the binding limit is MEMORY: the 600/s rung held
+# 10,000 calls in 82.40 MB (~8.6 KB/call), so a 3 GB primary tops out
+# near 350K calls and the 1M rung needs ~8.6 GB. maxmemory-policy is
+# noeviction — correct for UE context, and therefore a CLIFF: past the
+# cap Valkey refuses writes rather than degrading.
+#
+# See docs/STATE-TIER-SCALING.md for the full sizing.
+#
+# SHAPE: 6 pods = 3 primaries + 3 replicas, one replica per primary,
+# spread one-per-host. 16384 slots split three ways. Grow by adding
+# pairs and resharding; the client follows CLUSTER SLOTS and needs no
+# redeploy.
+#
+#   kubectl apply -k deploy/k8s/overlays/valkey-cluster
+#   # then ONCE, to form the cluster (see the init Job below)
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: valkey-cluster-nodes      # headless: stable per-pod DNS, required
+  namespace: mmt-5gc              # because cluster bus gossips by address
+  labels: { app: valkey-cluster }
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true  # nodes must find each other BEFORE the
+                                  # cluster is formed, i.e. while NotReady
+  selector: { app: valkey-cluster }
+  ports:
+    - { port: 6379,  name: valkey }
+    - { port: 16379, name: cluster-bus }   # 6379 + 10000, fixed by Valkey
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: valkey-cluster            # the seed address NFs are pointed at
+  namespace: mmt-5gc
+  labels: { app: valkey-cluster }
+spec:
+  selector: { app: valkey-cluster }
+  ports:
+    - { port: 6379, name: valkey }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: valkey-cluster-conf
+  namespace: mmt-5gc
+data:
+  valkey.conf: |
+    port 6379
+    cluster-enabled yes
+    cluster-config-file /data/nodes.conf
+    cluster-node-timeout 5000
+    # Announce the STABLE pod DNS, not the pod IP. A restarted pod gets a
+    # new IP; if it announced that, every peer's nodes.conf would hold a
+    # stale address and the shard would be unreachable until the gossip
+    # timed out.
+    cluster-announce-hostname ${POD_NAME}.valkey-cluster-nodes.mmt-5gc.svc.cluster.local
+    cluster-preferred-endpoint-type hostname
+    appendonly yes
+    appendfsync everysec
+    # PER-SHARD memory ceiling. With 3 primaries this is 3x the total of
+    # the single-primary deployment; raise it with the node size, not by
+    # adding shards alone.
+    maxmemory 12gb
+    # noeviction is DELIBERATE. Silently evicting a UE's context turns a
+    # capacity problem into a registration failure with no cause visible
+    # anywhere on the registration path. Refusing the write is loud, and
+    # loud is what a capacity limit should be.
+    maxmemory-policy noeviction
+    # A replica that has lost its primary must not serve stale reads.
+    replica-serve-stale-data no
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: valkey-cluster
+  namespace: mmt-5gc
+  labels: { app: valkey-cluster }
+spec:
+  serviceName: valkey-cluster-nodes
+  replicas: 6                       # 3 primaries + 3 replicas
+  podManagementPolicy: Parallel     # they must come up together to gossip
+  selector:
+    matchLabels: { app: valkey-cluster }
+  template:
+    metadata:
+      labels: { app: valkey-cluster }
+    spec:
+      nodeSelector: { mmt.io/pool: state }
+      tolerations:
+        - { key: mmt.io/pool, operator: Equal, value: state, effect: NoSchedule }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels: { app: valkey-cluster }
+      containers:
+        - name: valkey
+          image: valkey/valkey:7-alpine
+          command: ["sh", "-c"]
+          args:
+            - |
+              set -e
+              # Substitute POD_NAME into the announce-hostname line; the
+              # config file cannot read env vars itself.
+              sed "s|\${POD_NAME}|${POD_NAME}|g" /conf/valkey.conf > /data/valkey.conf
+              exec valkey-server /data/valkey.conf
+          env:
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+          ports:
+            - { containerPort: 6379,  name: valkey }
+            - { containerPort: 16379, name: cluster-bus }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: conf, mountPath: /conf }
+          readinessProbe:
+            exec:
+              command: ["valkey-cli", "ping"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            # EXPLICIT, not inherited — see the SMF N4 readiness defect.
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            # Guaranteed: the state tier is pinned like every other
+            # production NF (Anuket basic profile).
+            requests: { cpu: 4, memory: 16Gi }
+            limits:   { cpu: 4, memory: 16Gi }
+      volumes:
+        - name: conf
+          configMap: { name: valkey-cluster-conf }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 40Gi } }

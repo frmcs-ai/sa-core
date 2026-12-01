@@ -1,0 +1,370 @@
+[
+  {
+    "name": "NGSetupRequest",
+    "procedure_code": 21,
+    "variant": "initiatingMessage",
+    "message_name": "NGSetupRequest",
+    "criticality": "reject",
+    "hex": "00150003000000"
+  },
+  {
+    "name": "NGSetupResponse",
+    "procedure_code": 21,
+    "variant": "successfulOutcome",
+    "message_name": "NGSetupResponse",
+    "criticality": "reject",
+    "hex": "20150003000000"
+  },
+  {
+    "name": "NGSetupFailure",
+    "procedure_code": 21,
+    "variant": "unsuccessfulOutcome",
+    "message_name": "NGSetupFailure",
+    "criticality": "reject",
+    "hex": "40150003000000"
+  },
+  {
+    "name": "AMFConfigurationUpdate",
+    "procedure_code": 0,
+    "variant": "initiatingMessage",
+    "message_name": "AMFConfigurationUpdate",
+    "criticality": "reject",
+    "hex": "00000003000000"
+  },
+  {
+    "name": "AMFConfigurationUpdateAcknowledge",
+    "procedure_code": 0,
+    "variant": "successfulOutcome",
+    "message_name": "AMFConfigurationUpdateAcknowledge",
+    "criticality": "reject",
+    "hex": "20000003000000"
+  },
+  {
+    "name": "AMFConfigurationUpdateFailure",
+    "procedure_code": 0,
+    "variant": "unsuccessfulOutcome",
+    "message_name": "AMFConfigurationUpdateFailure",
+    "criticality": "reject",
+    "hex": "40000003000000"
+  },
+  {
+    "name": "RANConfigurationUpdate",
+    "procedure_code": 35,
+    "variant": "initiatingMessage",
+    "message_name": "RANConfigurationUpdate",
+    "criticality": "reject",
+    "hex": "00230003000000"
+  },
+  {
+    "name": "RANConfigurationUpdateAcknowledge",
+    "procedure_code": 35,
+    "variant": "successfulOutcome",
+    "message_name": "RANConfigurationUpdateAcknowledge",
+    "criticality": "reject",
+    "hex": "20230003000000"
+  },
+  {
+    "name": "InitialContextSetupRequest",
+    "procedure_code": 14,
+    "variant": "initiatingMessage",
+    "message_name": "InitialContextSetupRequest",
+    "criticality": "reject",
+    "hex": "000e0003000000"
+  },
+  {
+    "name": "InitialContextSetupResponse",
+    "procedure_code": 14,
+    "variant": "successfulOutcome",
+    "message_name": "InitialContextSetupResponse",
+    "criticality": "reject",
+    "hex": "200e0003000000"
+  },
+  {
+    "name": "InitialContextSetupFailure",
+    "procedure_code": 14,
+    "variant": "unsuccessfulOutcome",
+    "message_name": "InitialContextSetupFailure",
+    "criticality": "reject",
+    "hex": "400e0003000000"
+  },
+  {
+    "name": "PDUSessionResourceSetupRequest",
+    "procedure_code": 29,
+    "variant": "initiatingMessage",
+    "message_name": "PDUSessionResourceSetupRequest",
+    "criticality": "reject",
+    "hex": "001d0003000000"
+  },
+  {
+    "name": "PDUSessionResourceSetupResponse",
+    "procedure_code": 29,
+    "variant": "successfulOutcome",
+    "message_name": "PDUSessionResourceSetupResponse",
+    "criticality": "reject",
+    "hex": "201d0003000000"
+  },
+  {
+    "name": "PDUSessionResourceModifyRequest",
+    "procedure_code": 27,
+    "variant": "initiatingMessage",
+    "message_name": "PDUSessionResourceModifyRequest",
+    "criticality": "reject",
+    "hex": "001b0003000000"
+  },
+  {
+    "name": "PDUSessionResourceModifyResponse",
+    "procedure_code": 27,
+    "variant": "successfulOutcome",
+    "message_name": "PDUSessionResourceModifyResponse",
+    "criticality": "reject",
+    "hex": "201b0003000000"
+  },
+  {
+    "name": "PDUSessionResourceReleaseCommand",
+    "procedure_code": 28,
+    "variant": "initiatingMessage",
+    "message_name": "PDUSessionResourceReleaseCommand",
+    "criticality": "reject",
+    "hex": "001c0003000000"
+  },
+  {
+    "name": "PDUSessionResourceReleaseResponse",
+    "procedure_code": 28,
+    "variant": "successfulOutcome",
+    "message_name": "PDUSessionResourceReleaseResponse",
+    "criticality": "reject",
+    "hex": "201c0003000000"
+  },
+  {
+    "name": "UEContextReleaseCommand",
+    "procedure_code": 41,
+    "variant": "initiatingMessage",
+    "message_name": "UEContextReleaseCommand",
+    "criticality": "reject",
+    "hex": "00290003000000"
+  },
+  {
+    "name": "UEContextReleaseComplete",
+    "procedure_code": 41,
+    "variant": "successfulOutcome",
+    "message_name": "UEContextReleaseComplete",
+    "criticality": "reject",
+    "hex": "20290003000000"
+  },
+  {
+    "name": "UEContextModificationRequest",
+    "procedure_code": 40,
+    "variant": "initiatingMessage",
+    "message_name": "UEContextModificationRequest",
+    "criticality": "reject",
+    "hex": "00280003000000"
+  },
+  {
+    "name": "UEContextModificationResponse",
+    "procedure_code": 40,
+    "variant": "successfulOutcome",
+    "message_name": "UEContextModificationResponse",
+    "criticality": "reject",
+    "hex": "20280003000000"
+  },
+  {
+    "name": "HandoverRequest",
+    "procedure_code": 1,
+    "variant": "initiatingMessage",
+    "message_name": "HandoverRequest",
+    "criticality": "reject",
+    "hex": "00010003000000"
+  },
+  {
+    "name": "HandoverRequestAcknowledge",
+    "procedure_code": 1,
+    "variant": "successfulOutcome",
+    "message_name": "HandoverRequestAcknowledge",
+    "criticality": "reject",
+    "hex": "20010003000000"
+  },
+  {
+    "name": "HandoverFailure",
+    "procedure_code": 1,
+    "variant": "unsuccessfulOutcome",
+    "message_name": "HandoverFailure",
+    "criticality": "reject",
+    "hex": "40010003000000"
+  },
+  {
+    "name": "PathSwitchRequest",
+    "procedure_code": 25,
+    "variant": "initiatingMessage",
+    "message_name": "PathSwitchRequest",
+    "criticality": "reject",
+    "hex": "00190003000000"
+  },
+  {
+    "name": "PathSwitchRequestAcknowledge",
+    "procedure_code": 25,
+    "variant": "successfulOutcome",
+    "message_name": "PathSwitchRequestAcknowledge",
+    "criticality": "reject",
+    "hex": "20190003000000"
+  },
+  {
+    "name": "InitialUEMessage",
+    "procedure_code": 15,
+    "variant": "initiatingMessage",
+    "message_name": "InitialUEMessage",
+    "criticality": "ignore",
+    "hex": "000f4003000000"
+  },
+  {
+    "name": "DownlinkNASTransport",
+    "procedure_code": 4,
+    "variant": "initiatingMessage",
+    "message_name": "DownlinkNASTransport",
+    "criticality": "ignore",
+    "hex": "00044003000000"
+  },
+  {
+    "name": "UplinkNASTransport",
+    "procedure_code": 46,
+    "variant": "initiatingMessage",
+    "message_name": "UplinkNASTransport",
+    "criticality": "ignore",
+    "hex": "002e4003000000"
+  },
+  {
+    "name": "NASNonDeliveryIndication",
+    "procedure_code": 19,
+    "variant": "initiatingMessage",
+    "message_name": "NASNonDeliveryIndication",
+    "criticality": "ignore",
+    "hex": "00134003000000"
+  },
+  {
+    "name": "UEContextReleaseRequest",
+    "procedure_code": 42,
+    "variant": "initiatingMessage",
+    "message_name": "UEContextReleaseRequest",
+    "criticality": "ignore",
+    "hex": "002a4003000000"
+  },
+  {
+    "name": "Paging",
+    "procedure_code": 24,
+    "variant": "initiatingMessage",
+    "message_name": "Paging",
+    "criticality": "ignore",
+    "hex": "00184003000000"
+  },
+  {
+    "name": "ErrorIndication",
+    "procedure_code": 11,
+    "variant": "initiatingMessage",
+    "message_name": "ErrorIndication",
+    "criticality": "ignore",
+    "hex": "000b4003000000"
+  },
+  {
+    "name": "HandoverNotify",
+    "procedure_code": 2,
+    "variant": "initiatingMessage",
+    "message_name": "HandoverNotify",
+    "criticality": "ignore",
+    "hex": "00024003000000"
+  },
+  {
+    "name": "HandoverCancel",
+    "procedure_code": 0,
+    "variant": "initiatingMessage",
+    "message_name": "HandoverCancel",
+    "criticality": "reject",
+    "hex": "00000003000000"
+  },
+  {
+    "name": "UERadioCapabilityInfoIndication",
+    "procedure_code": 44,
+    "variant": "initiatingMessage",
+    "message_name": "UERadioCapabilityInfoIndication",
+    "criticality": "ignore",
+    "hex": "002c4003000000"
+  },
+  {
+    "name": "AMFStatusIndication",
+    "procedure_code": 5,
+    "variant": "initiatingMessage",
+    "message_name": "AMFStatusIndication",
+    "criticality": "ignore",
+    "hex": "00054003000000"
+  },
+  {
+    "name": "PDUSessionResourceNotify",
+    "procedure_code": 30,
+    "variant": "initiatingMessage",
+    "message_name": "PDUSessionResourceNotify",
+    "criticality": "ignore",
+    "hex": "001e4003000000"
+  },
+  {
+    "name": "CellTrafficTrace",
+    "procedure_code": 7,
+    "variant": "initiatingMessage",
+    "message_name": "CellTrafficTrace",
+    "criticality": "ignore",
+    "hex": "00074003000000"
+  },
+  {
+    "name": "LocationReportingControl",
+    "procedure_code": 37,
+    "variant": "initiatingMessage",
+    "message_name": "LocationReportingControl",
+    "criticality": "ignore",
+    "hex": "00254003000000"
+  },
+  {
+    "name": "LocationReportingFailureIndication",
+    "procedure_code": 38,
+    "variant": "initiatingMessage",
+    "message_name": "LocationReportingFailureIndication",
+    "criticality": "ignore",
+    "hex": "00264003000000"
+  },
+  {
+    "name": "LocationReport",
+    "procedure_code": 39,
+    "variant": "initiatingMessage",
+    "message_name": "LocationReport",
+    "criticality": "ignore",
+    "hex": "00274003000000"
+  },
+  {
+    "name": "WriteReplaceWarningRequest",
+    "procedure_code": 45,
+    "variant": "initiatingMessage",
+    "message_name": "WriteReplaceWarningRequest",
+    "criticality": "reject",
+    "hex": "002d0003000000"
+  },
+  {
+    "name": "WriteReplaceWarningResponse",
+    "procedure_code": 45,
+    "variant": "successfulOutcome",
+    "message_name": "WriteReplaceWarningResponse",
+    "criticality": "reject",
+    "hex": "202d0003000000"
+  },
+  {
+    "name": "PWSCancelRequest",
+    "procedure_code": 32,
+    "variant": "initiatingMessage",
+    "message_name": "PWSCancelRequest",
+    "criticality": "reject",
+    "hex": "00200003000000"
+  },
+  {
+    "name": "PWSCancelResponse",
+    "procedure_code": 32,
+    "variant": "successfulOutcome",
+    "message_name": "PWSCancelResponse",
+    "criticality": "reject",
+    "hex": "20200003000000"
+  }
+]
